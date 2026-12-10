@@ -211,6 +211,21 @@ export function normalizeOcrDueDate(value) {
   return '';
 }
 
+// 작업지시서 납기일자 칸은 "1월8일"처럼 연도 없이 적힌다(발주일 칸은 연도까지 적힌다).
+// 12월에 받은 1월 납기를 올해로 읽으면 이미 지난 날짜가 되므로, 납기가 발주일보다 앞서면
+// 발주일 이후가 되는 가장 가까운 해로 넘긴다(2026-12-10 사장님 결정). 발주일을 못 읽었으면 그대로 둔다.
+export function rollDueDateAfterOrderDate(dueDate, orderDate) {
+  if (!isCanonicalCalendarDate(dueDate) || !isCanonicalCalendarDate(orderDate)) return dueDate;
+  if (dueDate >= orderDate) return dueDate;
+  const [, month, day] = dueDate.split('-');
+  const orderYear = Number(orderDate.slice(0, 4));
+  for (const year of [orderYear, orderYear + 1]) {
+    const candidate = toIsoDate(year, month, day);
+    if (candidate && candidate >= orderDate) return candidate;
+  }
+  return dueDate;
+}
+
 export function hasCompleteOcrEssentials(data) {
   return Boolean(String(data?.client_name || '').trim())
     && isCanonicalCalendarDate(data?.order_date)
@@ -227,7 +242,7 @@ export function normalizeOcrResult(parsed) {
   if (parsed.height) parsed.height = parseInt(String(parsed.height).replace(/[^0-9]/g, ''), 10) || null;
   parsed.quantity = extractQuantityFromOcrValue(parsed.quantity);
 
-  parsed.due_date = normalizeOcrDueDate(parsed.due_date);
+  parsed.due_date = rollDueDateAfterOrderDate(normalizeOcrDueDate(parsed.due_date), parsed.order_date);
   parsed.sales_person = normalizeOcrSalesPerson(parsed.sales_person);
 
   parsed.notes = normalizeOrderMemoForStorage(parsed.notes);
@@ -246,6 +261,7 @@ export function fillEmptyOcrFields(primary, secondary) {
       merged[key] = secondary[key];
     }
   }
+  merged.due_date = rollDueDateAfterOrderDate(merged.due_date, merged.order_date);
   return merged;
 }
 
