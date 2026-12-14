@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { autoConditionLine, autoConditionParts, buildSaveBody, mergeLayout, imageFromItem, myTextSection, normalizeKind, textFormStopText, validateTextForm, autoVariables, previewFill } from '../src/components/smsconsole/smsTextTemplateFormModel.js';
+import { autoConditionLine, autoConditionParts, buildSaveBody, autoTargetText, mergeLayout, imageFromItem, myTextSection, normalizeKind, textFormStopText, validateTextForm, autoVariables, previewFill } from '../src/components/smsconsole/smsTextTemplateFormModel.js';
 
 test('종류: 없거나 모르는 값은 문자, kakao 만 알림톡', () => {
   assert.equal(normalizeKind(undefined), 'sms');
@@ -210,8 +210,11 @@ test('추가 옵션(auto_chain)과 BMS linkPc 읽기·저장·지우기 및 기�
   // 배송 주소 지역: 즉시형 종류에서만 싣고, 없으면 기존 본문 그대로
   const regionOn = buildSaveBody({ name: 'r', body: 'b', auto: { kind: 'process_completed', step: '조립작업' }, chain: { region: 'seoul_gyeonggi', hadChain: false } });
   assert.deepEqual(regionOn.auto_chain, { region: 'seoul_gyeonggi' });
-  assert.equal(buildSaveBody({ name: 'r', body: 'b', auto: { kind: 'order_plus_days', days: '0' }, chain: { region: 'seoul_gyeonggi' } }).auto_chain, undefined);
+  assert.equal(buildSaveBody({ name: 'r', body: 'b', auto: { kind: 'lead_plus_days', days: '1' }, chain: { region: 'seoul_gyeonggi' } }).auto_chain, undefined); // 주소 없는 종류는 싣지 않는다(2차: 날짜 기준 4종은 싣는다)
   assert.equal(formInitialFromItem({ id: 1, name: 'n', body: 'b', auto_kind: 'process_completed', auto_chain: { region: 'seoul_gyeonggi' } }).chainRegion, 'seoul_gyeonggi');
+  for (const kind of ['ship_plus_days', 'order_plus_days', 'process_started_plus_days', 'process_completed_plus_days']) assert.deepEqual(buildSaveBody({ name: 'r', body: 'b', auto: { kind, days: '2', step: '설비작업' }, chain: { region: 'seoul_gyeonggi' } }).auto_chain, { region: 'seoul_gyeonggi' }, kind); // 날짜 기준 4종도 region 을 싣는다
+  assert.match(autoTargetText({ autoKind: 'process_completed_plus_days', autoDays: 0, autoStep: '조립작업', autoRegion: 'seoul_gyeonggi' }), /배송 주소 서울·경기만/);
+  assert.doesNotMatch(autoTargetText({ autoKind: 'process_completed_plus_days', autoDays: 0, autoStep: '조립작업' }), /배송 주소/);
   assert.equal(formInitialFromItem({ id: 1, name: 'n', body: 'b', auto_kind: 'process_completed', auto_chain: { subject: 's' } }).chainRegion, '');
 
   // 기존에 hadChain 이 true 였는데 모두 비우면 auto_chain: null 로 명시 삭제

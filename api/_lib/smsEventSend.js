@@ -249,7 +249,7 @@ async function dayCandidatesFor(db, template, { nowMs, preview, catchupOnly }) {
   const items = [];
   const keys = new Set();
   if (!catchupOnly && Number.isFinite(enabledMs) && (days >= 1 || (days === 0 && template.auto_kind === 'order_plus_days'))) { // 주문 후 0일 = 주문일 당일(S2). 출고·공정 후는 1일 이상만
-    for (const target of await findTargets(db, { nowMs, days, startDate: addDays(today, -days - DAY_CATCH_UP), kind: template.auto_kind, step: template.auto_step })) {
+    for (const target of await findTargets(db, { nowMs, days, startDate: addDays(today, -days - DAY_CATCH_UP), kind: template.auto_kind, step: template.auto_step, region: template.auto_chain?.region })) {
       const due = addDays(target.shipDate, days); // 예정일: 오늘부터 3일 전까지는 아직 안 나간 번호를 다시 시도한다(이미 보낸 번호·주문은 pending 의 키 조회가 뺀다)
       if (due > today || due < addDays(today, -DAY_CATCH_UP) || due < kstDate(enabledMs)) continue;
       if (optouts.has(autoPhoneHash(target.phone))) continue;
@@ -259,7 +259,7 @@ async function dayCandidatesFor(db, template, { nowMs, preview, catchupOnly }) {
     }
   }
   if (catchupActive(template, nowMs)) {
-    for (const target of await catchupTargets(db, { from: template.auto_catchup_from, to: catchupEnd(today, days) })) {
+    for (const target of await catchupTargets(db, { from: template.auto_catchup_from, to: catchupEnd(today, days), region: template.auto_chain?.region })) {
       if (optouts.has(autoPhoneHash(target.phone))) continue;
       const hash = hashOf(target.phone);
       const key = `${hash}:ship`;
@@ -284,9 +284,10 @@ export function catchupActive(template, nowMs) {
   return kstMinutes(nowMs) >= Number(template.auto_catchup_at.slice(11, 13)) * 60 + Number(template.auto_catchup_at.slice(14, 16));
 }
 // 출고일이 [from, to] 인 출고 완료 주문의 010 번호(번호당 1건, 오래된 출고일 순). orders 는 읽기만 한다.
-async function catchupTargets(db, { from, to }) {
+async function catchupTargets(db, { from, to, region = '' }) {
+  const regionOnly = region === 'seoul_gyeonggi'; // 배송 주소 서울·경기만(2026-12-14): 없으면 SQL·결과 불변
   const out = await db.execute({
-    sql: `SELECT id, phone, client_name, LEFT(ship_date, 10) AS ship_day FROM orders
+    sql: `SELECT id, phone, client_name, LEFT(ship_date, 10) AS ship_day${regionOnly ? ', delivery_address' : ''} FROM orders
       WHERE status = 'shipped' AND ship_date IS NOT NULL AND LEFT(ship_date, 10) >= ? AND LEFT(ship_date, 10) <= ?
       ORDER BY ship_date ASC, id ASC LIMIT ${CATCHUP_LIMIT}`,
     args: [from, to],
@@ -294,6 +295,7 @@ async function catchupTargets(db, { from, to }) {
   const seen = new Set();
   const targets = [];
   for (const row of out.rows || []) {
+    if (regionOnly && !isSeoulGyeonggiAddress(row.delivery_address)) continue;
     const phone = digits(row.phone);
     if (!TARGET_RE.test(phone) || seen.has(phone)) continue;
     seen.add(phone);

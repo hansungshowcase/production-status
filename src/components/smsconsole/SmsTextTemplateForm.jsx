@@ -7,7 +7,7 @@ import {
   AUTO_KIND, AUTO_KIND_ORDER, AUTO_KIND_PROCESS_PLUS, AUTO_KIND_PROCESS_COMPLETED_PLUS, isProcessPlusKind, AUTO_KIND_DUE, AUTO_KIND_SHIP_PLAN, AUTO_KIND_SHIP_OR_DUE,
   AUDIENCE_SALES, AUTO_KIND_ORDER_CREATED, AUTO_KIND_PROCESS_STARTED, AUTO_KIND_PROCESS_COMPLETED,
   AUTO_KIND_MEMBER_JOINED, AUTO_KIND_LEAD_PLUS, AUDIENCE_STAFF, IMAGE_MAX, DAY_OFF_OPTIONS,
-  mergeLayout, autoVariables, bodyVarNames, previewFill, isAdKind, isDateKind, isImmediateKind,
+  mergeLayout, autoVariables, bodyVarNames, previewFill, isAdKind, isDateKind, isImmediateKind, isRegionKind,
   moveImageEarlier, withAdFormat, TEXT_NAME_MAX, buildSaveBody, textFormStopText, validateTextForm,
   estimateFormSendCost, normalizeRepeat, normalizeInterval, normalizeOffset, dirDaily, catchupSpanText,
   SEND_TIMES, sendTimeLabel, hasSendTime, defaultSendTime, bootStages, stageOrder, stageLabel,
@@ -351,7 +351,7 @@ export default function SmsTextTemplateForm({ onSend, onCancel, onSaved, initial
     autoCatchupDaily: catchupShown ? catchupDaily : '',
     autoSales: dateKind ? chainSales : '',
     autoDaysOff: dateKind ? chainDaysOff : [],
-    autoRegion: immKind ? chainRegion : '',
+    autoRegion: isRegionKind(autoKind) ? chainRegion : '',
     autoFrom: !ataTemplate ? chainFrom : '',
     sendCost: { type: costEst.type, unit: costEst.unit, fallback_unit: costEst.fallbackUnit },
   } : null;
@@ -362,7 +362,7 @@ export default function SmsTextTemplateForm({ onSend, onCancel, onSaved, initial
   const showAdvRepeat = Boolean((dayKind && !ataTemplate) || dateKind);
   const showAdvSales = Boolean(dateKind && audience !== AUDIENCE_SALES);
   const showAdvDaysOff = Boolean(dateKind);
-  const showAdvRegion = Boolean(immKind);
+  const showAdvRegion = isRegionKind(autoKind);
   const showAdvPlain = Boolean(autoKind && (!ataTemplate || chainPlain));
   const showAdvCatchup = autoKind === AUTO_KIND;
   const showAdvSection = showAdvSubject || showAdvFrom || showAdvRepeat || showAdvSales || showAdvDaysOff || showAdvRegion || showAdvCopy || showAdvPlain || (showAdvCatchup && catchupOn) || Boolean(chainAfter);
@@ -506,7 +506,7 @@ export default function SmsTextTemplateForm({ onSend, onCancel, onSaved, initial
             sales: fDate ? f.chainSales : '',
             daysOff: fDate ? f.chainDaysOff : [],
             plain: f.autoKind ? f.chainPlain : false,
-            region: isImmediateKind(f.autoKind) ? f.chainRegion : '',
+            region: isRegionKind(f.autoKind) ? f.chainRegion : '',
             after: f.autoKind ? f.chainAfter : null,
             hadChain: Boolean(f.hadChain),
           },

@@ -182,7 +182,8 @@ export const AUTO_KIND_ORDER_CREATED = 'order_created';
 export const AUTO_KIND_PROCESS_STARTED = 'process_started';
 export const AUTO_KIND_PROCESS_COMPLETED = 'process_completed';
 export const IMMEDIATE_KINDS = [AUTO_KIND_ORDER_CREATED, AUTO_KIND_PROCESS_STARTED, AUTO_KIND_PROCESS_COMPLETED];
-export const REGION_KINDS = IMMEDIATE_KINDS; // 배송 주소 지역 조건이 동작하는 종류(서버 smsEventSend.instantCandidates 와 같다)
+export const REGION_KINDS = [...IMMEDIATE_KINDS, AUTO_KIND, AUTO_KIND_ORDER, AUTO_KIND_PROCESS_PLUS, AUTO_KIND_PROCESS_COMPLETED_PLUS]; // 배송 주소 지역 조건이 동작하는 종류(즉시형 3종 = smsEventSend.instantCandidates, 날짜 기준 4종 = smsAutoSend.findTargets). lead_plus_days·member_joined 는 주문 주소가 없어 뺀다
+export const isRegionKind = (kind) => REGION_KINDS.includes(kind);
 export const AUTO_KIND_MEMBER_JOINED = 'member_joined';
 export const AUTO_KIND_LEAD_PLUS = 'lead_plus_days';
 // 가입·문의 후 대상(접수 표 source): ''(가입·문의 모두) · 'cafe24'(회원가입) · 'airtable'(견적 문의)
@@ -585,10 +586,11 @@ export function autoTargetText(entry) {
   const kind = entry?.autoKind;
   const days = Number(entry?.autoDays) || 0;
   const times = Number(entry?.autoRepeat) > 1 ? `번호당 ${Number(entry.autoRepeat)}회(${Number(entry.autoInterval) || AUTO_DEFAULT_INTERVAL}일 간격)` : '번호당 1회';
-  if (kind === AUTO_KIND) return joinDot('주문 상태 출고완료', `출고일+${days}일=오늘(3일 지난 건까지)`, '수신거부·중복번호 제외', times);
-  if (isProcessPlusKind(kind)) return joinDot(`${entry.autoStep || '고른'} 공정 ${kind === AUTO_KIND_PROCESS_COMPLETED_PLUS ? '완료일' : '시작일'}+${days}일=오늘(3일 지난 건까지)`, '취소 주문 제외', '수신거부·중복번호 제외', times);
-  if (kind === AUTO_KIND_ORDER && days === 0) return joinDot(`주문 등록 당일 ${entry?.autoSendTime || 'HH:MM'}`, '취소 주문 제외', '수신거부·중복번호 제외', times);
-  if (kind === AUTO_KIND_ORDER) return joinDot(`주문일+${days}일=오늘(3일 지난 건까지)`, '취소 주문 제외', '수신거부·중복번호 제외', times);
+  const regionText = entry?.autoRegion === 'seoul_gyeonggi' ? '배송 주소 서울·경기만' : '';
+  if (kind === AUTO_KIND) return joinDot('주문 상태 출고완료', `출고일+${days}일=오늘(3일 지난 건까지)`, regionText, '수신거부·중복번호 제외', times);
+  if (isProcessPlusKind(kind)) return joinDot(`${entry.autoStep || '고른'} 공정 ${kind === AUTO_KIND_PROCESS_COMPLETED_PLUS ? '완료일' : '시작일'}+${days}일=오늘(3일 지난 건까지)`, '취소 주문 제외', regionText, '수신거부·중복번호 제외', times);
+  if (kind === AUTO_KIND_ORDER && days === 0) return joinDot(`주문 등록 당일 ${entry?.autoSendTime || 'HH:MM'}`, '취소 주문 제외', regionText, '수신거부·중복번호 제외', times);
+  if (kind === AUTO_KIND_ORDER) return joinDot(`주문일+${days}일=오늘(3일 지난 건까지)`, '취소 주문 제외', regionText, '수신거부·중복번호 제외', times);
   if (isDateKind(kind)) {
     const label = kind === AUTO_KIND_SHIP_OR_DUE ? '출고예정일(없으면 납기일)' : (kind === AUTO_KIND_SHIP_PLAN ? '출고예정일' : '납기일');
     if (entry.autoDaily === 'once') { // 납기 N일 전 한 번만(콘솔 Make 이전): 담당·시각·쉬는 요일·놓친 건 처리를 한 줄로

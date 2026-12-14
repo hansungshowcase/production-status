@@ -732,3 +732,28 @@ test('process_completed_plus_days 반복·간격·사본: 20일 뒤 50일 간격
   assert.deepEqual(sentBatches[0], ['01011110001', '01011110002'], '1번은 1회차, 2번은 2회차(50일 뒤) 발송, 3번은 직전 1회차 이력으로 제외');
   assert.equal(db.state.sends.find(r => r.order_id === 2 && r.round === 2)?.status, 'sent');
 });
+
+test('findTargets region=seoul_gyeonggi: 날짜 기준 3갈래 모두 서울·경기 주소만 남기고 주소는 targets 에 없으며, region 이 없으면 SQL 에 delivery_address 가 없고 결과가 같다', async () => {
+  const ORD = [
+    { id: 1, phone: '010-1111-0001', client_name: '가', delivery_address: '서울 강남구 역삼동 1' },
+    { id: 2, phone: '010-1111-0002', client_name: '나', delivery_address: '부산 해운대구 1' },
+    { id: 3, phone: '010-1111-0003', client_name: '다', delivery_address: '' },
+  ];
+  const mk = () => {
+    const sqls = [];
+    return { sqls, async execute({ sql }) { sqls.push(sql.replace(/\s+/g, ' ')); return { rows: ORD.map(o => ({ ...o, ship_day: '2026-11-18', target_at: '2026-11-18T01:00:00Z', completed_at: '2026-11-18T01:00:00Z', started_at: '2026-11-18T01:00:00Z' })) }; } };
+  };
+  for (const [kind, step] of [['ship_plus_days', ''], ['order_plus_days', ''], ['process_started_plus_days', '설비작업'], ['process_completed_plus_days', '설비작업']]) {
+    const on = mk();
+    const got = await findTargets(on, { nowMs: NOW, days: 2, startDate: '2026-10-01', kind, step, region: 'seoul_gyeonggi' });
+    assert.deepEqual(got.map(t => t.orderId), [1], kind);
+    assert.ok(on.sqls[0].includes('delivery_address'), kind);
+    assert.ok(!JSON.stringify(got).includes('역삼동'), '주소를 targets 에 싣지 않는다');
+    const off = mk();
+    const all = await findTargets(off, { nowMs: NOW, days: 2, startDate: '2026-10-01', kind, step });
+    assert.deepEqual(all.map(t => t.orderId), [1, 2, 3], kind);
+    assert.ok(!off.sqls[0].includes('delivery_address'), `${kind}: region 없으면 SQL 불변`);
+    const empty = mk();
+    assert.deepEqual((await findTargets(empty, { nowMs: NOW, days: 2, startDate: '2026-10-01', kind, step, region: '' })).map(t => t.orderId), [1, 2, 3]);
+  }
+});

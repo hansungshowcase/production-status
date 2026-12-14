@@ -10,6 +10,7 @@ import { STEPS } from './steps.js';
 import { BMS_TEMPLATE_ID, bmsReady, bmsTestInWindow, isBmsTemplate, parseBmsConfig } from './smsBms.js';
 import { dueMarkEntries, ataReady, ataSendVars, nameVars, balanceShortFor, buildEventParts, catchupActive, catchupDailyCap, catchupMaxPerDay, cronLastRun, ensureEventSchema, eventExampleText, eventPhoneHash, fillVars, eventStatus, eventToggleOn, inTimedWindow, kstMinutes, loadEventTemplate, noteSkip, runEventSend, runGuarded, withEffective } from './smsEventSend.js';
 import { buildAdminCopySms, sendAdminCopySms } from './adminCopySms.js';
+import { isSeoulGyeonggiAddress } from '../../shared/addressRegion.js';
 
 export { buildAdminCopySms };
 
@@ -141,19 +142,20 @@ async function loadTemplate(db, id) {
 
 // 대상 조회: orders 읽기 전용 SELECT 1개. 기준일(출고 완료일 또는 주문 등록일)로부터 days 일이 된 날부터 3일 전 기준일분까지, 시작일 이후 기준일분만.
 // kind: 'ship_plus_days'(status shipped 의 ship_date, 기본) | 'order_plus_days'(order_date, 상태 조건 없음)
-export async function findTargets(db, { nowMs, days, startDate, kind = AUTO_KIND, step = '' }) {
+export async function findTargets(db, { nowMs, days, startDate, kind = AUTO_KIND, step = '', region = '' }) {
+  const regionOnly = region === 'seoul_gyeonggi'; // 배송 주소 서울·경기만(2026-12-14 2차): 없으면 SQL·결과 불변. 주소는 거르는 데만 쓰고 targets 에 싣지 않는다
   const today = kstDate(nowMs);
   const upper = addDays(today, -days);
   let lower = addDays(upper, -CATCH_UP_DAYS);
   if (startDate && startDate > lower) lower = startDate;
   if (lower > upper) return [];
-  if (isProcessPlusKind(kind)) return processDateTargets(db, { step, column: kind === AUTO_KIND_PROCESS_COMPLETED ? 'completed_at' : 'started_at', lower, upper });
+  if (isProcessPlusKind(kind)) return processDateTargets(db, { step, column: kind === AUTO_KIND_PROCESS_COMPLETED ? 'completed_at' : 'started_at', lower, upper, region });
   const out = await db.execute({
     sql: kind === 'order_plus_days'
-      ? `SELECT id, phone, client_name, LEFT(order_date, 10) AS ship_day FROM orders
+      ? `SELECT id, phone, client_name, LEFT(order_date, 10) AS ship_day${regionOnly ? ', delivery_address' : ''} FROM orders
           WHERE order_date IS NOT NULL AND COALESCE(status, '') <> 'cancelled' AND LEFT(order_date, 10) >= ? AND LEFT(order_date, 10) <= ?
           ORDER BY order_date ASC, id ASC LIMIT ${TARGET_LIMIT}`
-      : `SELECT id, phone, client_name, LEFT(ship_date, 10) AS ship_day FROM orders
+      : `SELECT id, phone, client_name, LEFT(ship_date, 10) AS ship_day${regionOnly ? ', delivery_address' : ''} FROM orders
           WHERE status = 'shipped' AND ship_date IS NOT NULL AND LEFT(ship_date, 10) >= ? AND LEFT(ship_date, 10) <= ?
           ORDER BY ship_date ASC, id ASC LIMIT ${TARGET_LIMIT}`,
     args: [lower, upper],
@@ -161,6 +163,7 @@ export async function findTargets(db, { nowMs, days, startDate, kind = AUTO_KIND
   const seen = new Set();
   const targets = [];
   for (const row of out.rows || []) {
+    if (regionOnly && !isSeoulGyeonggiAddress(row.delivery_address)) continue;
     const phone = digits(row.phone);
     if (!TARGET_RE.test(phone) || seen.has(phone)) continue;
     seen.add(phone);
@@ -172,13 +175,14 @@ export async function findTargets(db, { nowMs, days, startDate, kind = AUTO_KIND
 // 공정 시작·완료 후 N일: 기준일 = 공정(step) started_at 또는 completed_at(UTC ISO)의 KST 날짜. 취소 주문·전화 없음(TARGET_RE) 제외.
 // 날짜 칸은 TEXT(UTC ISO)라 ISO 형식만 보고, KST 날짜 경계는 아래에서 JS 로 정확히 거른다.
 const ISO_RE = '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.0-9]*Z$'; // SQL 안에 ? 를 쓰지 않는다(db.js 가 ? 를 모두 자리표시자로 바꾼다)
-async function processDateTargets(db, { step, column, lower, upper }) {
+async function processDateTargets(db, { step, column, lower, upper, region = '' }) {
+  const regionOnly = region === 'seoul_gyeonggi';
   if (!STEPS.includes(step)) return [];
   const col = column === 'completed_at' ? 'completed_at' : 'started_at';
   const fromIso = new Date(Date.parse(`${lower}T00:00:00Z`) - 9 * 3600000).toISOString(); // lower 00:00 KST
   const toIso = new Date(Date.parse(`${addDays(upper, 1)}T00:00:00Z`) - 9 * 3600000).toISOString(); // upper 다음 날 00:00 KST(미포함)
   const out = await db.execute({
-    sql: `SELECT o.id AS id, o.phone AS phone, o.client_name AS client_name, p.${col} AS target_at FROM processes p JOIN orders o ON o.id = p.order_id
+    sql: `SELECT o.id AS id, o.phone AS phone, o.client_name AS client_name, p.${col} AS target_at${regionOnly ? ', o.delivery_address AS delivery_address' : ''} FROM processes p JOIN orders o ON o.id = p.order_id
       WHERE p.step_name = ? AND p.${col} IS NOT NULL AND p.${col} ~ '${ISO_RE}' AND p.${col} >= ? AND p.${col} < ? AND COALESCE(o.status, '') <> 'cancelled'
       ORDER BY p.${col} ASC, o.id ASC LIMIT ${TARGET_LIMIT}`,
     args: [step, fromIso, toIso],
@@ -190,6 +194,7 @@ async function processDateTargets(db, { step, column, lower, upper }) {
     if (!Number.isFinite(targetMs)) continue;
     const day = kstDate(targetMs);
     if (day < lower || day > upper) continue;
+    if (regionOnly && !isSeoulGyeonggiAddress(row.delivery_address)) continue;
     const phone = digits(row.phone);
     if (!TARGET_RE.test(phone) || seen.has(phone)) continue;
     seen.add(phone);
@@ -261,7 +266,7 @@ async function eligibleTargets(db, template, { nowMs, startDate }) {
   for (let round = 1; round <= repeat; round += 1) {
     if (round > 1 && !sentRounds.has(round - 1)) continue; // 앞 회차가 나간 적이 없으면 이 회차는 조회하지 않는다
     const shift = (round - 1) * interval;
-    for (const t of await findTargets(db, { nowMs, days: template.auto_days + shift, startDate, kind, step: template.auto_step })) {
+    for (const t of await findTargets(db, { nowMs, days: template.auto_days + shift, startDate, kind, step: template.auto_step, region: template.auto_chain?.region })) {
       raw.push({ ...t, round, due: addDays(t.shipDate, template.auto_days + shift) });
     }
   }
