@@ -291,7 +291,7 @@ test('알림톡 2. 변수 빠짐 → 거절, 빠진 이름만 알려 준다', as
   assert.equal(ctx.db.rows.size, 0);
 });
 
-test('알림톡 3. 업체 요청: pfId 는 조회한 값(요청으로 못 바꿈)·문자 대체 꺼짐·변수 키 #{이름}', async () => {
+test('알림톡 3. 업체 요청: pfId 는 조회한 값(요청으로 못 바꿈)·문자 대체 켜짐·변수 키 #{이름}', async () => {
   const ctx = kakaoSetup();
   const res = await run(kakaoPayload({ pfId: 'KA01PFevil', kakao: { templateId: TPL_ID, pfId: 'KA01PFevil', variables: { 고객명: '가나다', 주문번호: 'A-1', 남는값: 'x' } } }), ctx.deps);
   assert.equal(res.statusCode, 200);
@@ -311,7 +311,7 @@ test('알림톡 3. 업체 요청: pfId 는 조회한 값(요청으로 못 바꿈
     assert.equal(seen.length, 1);
     assert.equal(seen[0][0], 'https://api.solapi.com/messages/v4/send-many/detail');
     assert.equal(seen[0][1].messages.length, 2);
-    assert.deepEqual(seen[0][1].messages[0], { to: PHONE_A, from: '0211112222', type: 'ATA', kakaoOptions: { pfId: PF_ID, templateId: TPL_ID, variables: { '#{고객명}': '가나다' }, disableSms: true } });
+    assert.deepEqual(seen[0][1].messages[0], { to: PHONE_A, from: '0211112222', type: 'ATA', kakaoOptions: { pfId: PF_ID, templateId: TPL_ID, variables: { '#{고객명}': '가나다' }, disableSms: false } });
   } finally {
     process.env.SOLAPI_API_KEY = prev.SOLAPI_API_KEY; process.env.SOLAPI_API_SECRET = prev.SOLAPI_API_SECRET;
     if (prev.SOLAPI_API_KEY === undefined) delete process.env.SOLAPI_API_KEY;

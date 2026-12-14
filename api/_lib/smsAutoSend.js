@@ -1040,7 +1040,7 @@ export async function autoTest(body, { db, provider, env = process.env, nowMs = 
     const item = bms ? { to, text: fillVars(String(template.body).trim(), { 고객명: '고객' }), ...(bmsCfg.imageId ? { imageId: bmsCfg.imageId } : {}), buttons: bmsCfg.buttons } : ata ? { to, templateId: template.auto_ata_template, variables: ataSendVars({ vars: nameVars('고객') }, ataNames) } : { to, text: info ? eventExampleText(part, template) : partText(part, template, '고객'), ...(!info ? subjectOf(template) : {}) };
     if (!ata && part.image >= 0) item.fileId = fileIds[part.image];
     let result;
-    try { result = bms ? await vendor.sendBmsEach({ from, pfId, messages: [item] }, { fetchImpl }) : ata ? await vendor.sendKakaoEach({ from, pfId, messages: [item], disableSms: true }, { fetchImpl }) : await vendor.sendEach({ from, messages: [item] }, { fetchImpl }); } catch { result = { accepted: 0, failed: 0, uncertain: true, error: '보냈는지 확인하지 못했습니다.' }; }
+    try { result = bms ? await vendor.sendBmsEach({ from, pfId, messages: [item] }, { fetchImpl }) : ata ? await vendor.sendKakaoEach({ from, pfId, messages: [item], disableSms: env.SMS_AUTO_ATA_FALLBACK === '0' }, { fetchImpl }) : await vendor.sendEach({ from, messages: [item] }, { fetchImpl }); } catch { result = { accepted: 0, failed: 0, uncertain: true, error: '보냈는지 확인하지 못했습니다.' }; }
     if (result.groupId) groupId = result.groupId;
     if (result.uncertain) { results.push('uncertain'); stop = true; message = String(result.error || '').slice(0, 200); }
     else if (result.failed === 0) results.push('sent');

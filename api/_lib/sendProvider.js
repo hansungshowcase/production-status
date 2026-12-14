@@ -102,13 +102,13 @@ solapi.estimateKakao = function estimateKakao({ count }, env = process.env) {
   const unit = kakaoUnitPrice(env);
   return { unit, total: unit === null ? null : unit * toInt(count), currency: 'KRW' };
 };
-// → send 와 같은 모양 { accepted, failed, groupId, uncertain, error }. 문자 대체는 끈다(실패 사유를 그대로 보인다).
+// → send 와 같은 모양 { accepted, failed, groupId, uncertain, error }. 알림톡이 실패하면 문자로 대체한다(2026-12-14 사장님 "알림톡 실패하면 문자로 대신 보내도록").
 solapi.sendKakao = async function sendKakao({ from, recipients, pfId, templateId, variables }, { fetchImpl } = {}) {
   const kakaoVariables = {};
   for (const [name, value] of Object.entries(variables || {})) kakaoVariables[`#{${name}}`] = String(value ?? '');
   const messages = recipients.map(to => ({
     to, from, type: 'ATA',
-    kakaoOptions: { pfId, templateId, variables: kakaoVariables, disableSms: true },
+    kakaoOptions: { pfId, templateId, variables: kakaoVariables, disableSms: false },
   }));
   let payload;
   try {

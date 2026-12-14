@@ -54,7 +54,7 @@ test('내 번호로 시험: 알림톡 수단이면 sendKakaoEach 로 1건(문자
   assert.equal(provider.calls.each.length, 0);
   assert.equal(provider.calls.kakao.length, 1);
   const call = provider.calls.kakao[0];
-  assert.deepEqual([call.from, call.pfId, call.disableSms], ['0212345678', 'PF1', true]);
+  assert.deepEqual([call.from, call.pfId, call.disableSms], ['0212345678', 'PF1', false]); // 실패하면 문자 대체(2026-12-14)
   assert.deepEqual(call.messages, [{ to: '01012344237', templateId: 'KA01TP1', variables: { 고객명: '고객' } }]);
   assert.deepEqual(deps.db.state.manual.map(r => [r.msg_type, r.recipient_count]), [['ATA', 1]]);
 });
