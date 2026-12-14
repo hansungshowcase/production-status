@@ -570,6 +570,7 @@ function buildMineConditionSummary(entry) {
     whoSub = '취소 주문 제외';
   }
 
+  if (entry.autoRegion === 'seoul_gyeonggi' && (kind === 'order_created' || kind === 'process_started' || kind === 'process_completed')) whoSub = whoSub ? `${whoSub} · 배송 주소 서울·경기만` : '배송 주소 서울·경기만';
   if (Array.isArray(entry.autoDaysOff) && entry.autoDaysOff.length > 0) {
     const offNames = entry.autoDaysOff.map((d) => DAY_OFF_LABELS[d]).filter(Boolean).join('·');
     if (offNames) tags.push(`휴무 요일 제외: ${offNames}`);

@@ -232,6 +232,16 @@ test('auto_chain 저장: 저장 API 로 넣고 읽으면 나오고, 칸이 없�
   assert.equal(parseAutoChain('{깨진'), null);
 });
 
+test('auto_chain region: seoul_gyeonggi 만 보존하고 모르는 값은 버리며, 없으면 기존 결과가 그대로다', async () => {
+  assert.deepEqual(parseAutoChain({ subject: '제목', region: 'seoul_gyeonggi' }), { subject: '제목', from: '', plain: false, region: 'seoul_gyeonggi' });
+  assert.deepEqual(parseAutoChain({ region: 'seoul_gyeonggi' }), { subject: '', from: '', plain: false, region: 'seoul_gyeonggi' });
+  assert.deepEqual(parseAutoChain({ subject: '제목', region: 'busan' }), { subject: '제목', from: '', plain: false });
+  assert.equal(parseAutoChain({ region: 'busan' }), null);
+  assert.deepEqual(parseAutoChain({ subject: '제목' }), { subject: '제목', from: '', plain: false });
+  const db = fakeDb();
+  assert.equal((await saveTextTemplate(db, { name: '지역 오류', body: BODY, auto_chain: { region: 'busan' } }, { staff: [] })).status, 400);
+});
+
 test('BMS 버튼 PC 링크: linkPc 가 있으면 linkMobile 과 함께 실리고, 없으면 종전처럼 싣지 않으며, 화면 편집 저장이 지우지 않는다', async () => {
   const prev = { k: process.env.SOLAPI_API_KEY, s: process.env.SOLAPI_API_SECRET };
   process.env.SOLAPI_API_KEY = 'k'; process.env.SOLAPI_API_SECRET = 's';

@@ -107,6 +107,7 @@ export function _resetTextTemplateSchemaForTest() { flags.clear(); }
 // 표 만들기: sms_manual_sends 와 같은 방식(요청 때 CREATE TABLE IF NOT EXISTS, 인스턴스당 1회)
 // 연쇄 발송(auto_chain, 2026-11-18 Make 이전): { after?:<앞 문구 id>, subject, from, plain }.
 // after 가 있으면 앞 문구가 오늘 나간 번호에게만 나간다. after 가 없으면(2026-11-18 20:45) 연쇄 판정 없이 plain(광고 형식 면제)·제목·발신번호만 적용한다. 없으면 종전 동작.
+export const CHAIN_REGIONS = Object.freeze(['seoul_gyeonggi']); // 배송 주소 지역 조건(2026-12-14): 없으면 전체
 export const DAYS_OFF = Object.freeze(['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']);
 export function parseAutoChain(raw) {
   let value = raw;
@@ -120,8 +121,9 @@ export function parseAutoChain(raw) {
   const plain = value.plain === true;
   const sales = typeof value.sales === 'string' ? value.sales.trim().slice(0, 20) : ''; // 영업담당 필터(due 계열 대상만, 2026-11-19 S7)
   const daysOff = Array.isArray(value.days_off) ? [...new Set(value.days_off.filter(day => DAYS_OFF.includes(day)))] : []; // 쉬는 요일(KST, 2026-11-19 S8)
-  if (!hasAfter && !subject && !from && !plain && !sales && !daysOff.length) return null;
-  return { ...(hasAfter ? { after } : {}), subject, from, plain, ...(sales ? { sales } : {}), ...(daysOff.length ? { days_off: daysOff } : {}) };
+  const region = CHAIN_REGIONS.includes(value.region) ? value.region : ''; // 모르는 값은 그 키만 버린다(저장 요청은 readChain 이 400)
+  if (!hasAfter && !subject && !from && !plain && !sales && !daysOff.length && !region) return null;
+  return { ...(hasAfter ? { after } : {}), subject, from, plain, ...(sales ? { sales } : {}), ...(daysOff.length ? { days_off: daysOff } : {}), ...(region ? { region } : {}) };
 }
 // 저장 입력 auto_chain → { skip } | { json: string|null } | { error }. 키가 없으면 건드리지 않고(화면 편집이 지우지 않게), null·''·{} 는 지운다.
 function readChain(input, id) {
@@ -134,6 +136,7 @@ function readChain(input, id) {
   if (chain.from && !/^\d{8,12}$/.test(chain.from)) return { error: '연쇄 발송 발신번호는 숫자 8~12자리여야 합니다.' };
   if (typeof raw === 'object' && Array.isArray(raw.days_off) && raw.days_off.some(day => !DAYS_OFF.includes(day))) return { error: '쉬는 요일은 sun·mon·tue·wed·thu·fri·sat 중에서만 넣을 수 있습니다.' };
   if (typeof raw === 'object' && raw.sales !== undefined && typeof raw.sales !== 'string') return { error: '영업담당은 이름(글자)으로 넣어 주세요.' };
+  if (typeof raw === 'object' && raw.region !== undefined && raw.region !== null && raw.region !== '' && !CHAIN_REGIONS.includes(raw.region)) return { error: '배송 주소 지역은 seoul_gyeonggi 만 넣을 수 있습니다.' };
   return { json: JSON.stringify(chain) };
 }
 async function saveChain(db, id, json) {

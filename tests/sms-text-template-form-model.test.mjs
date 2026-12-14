@@ -207,6 +207,13 @@ test('추가 옵션(auto_chain)과 BMS linkPc 읽기·저장·지우기 및 기�
   });
   assert.deepEqual(dueChain.auto_chain, { after: 9, sales: '이준형', days_off: ['sun', 'sat'] });
 
+  // 배송 주소 지역: 즉시형 종류에서만 싣고, 없으면 기존 본문 그대로
+  const regionOn = buildSaveBody({ name: 'r', body: 'b', auto: { kind: 'process_completed', step: '조립작업' }, chain: { region: 'seoul_gyeonggi', hadChain: false } });
+  assert.deepEqual(regionOn.auto_chain, { region: 'seoul_gyeonggi' });
+  assert.equal(buildSaveBody({ name: 'r', body: 'b', auto: { kind: 'order_plus_days', days: '0' }, chain: { region: 'seoul_gyeonggi' } }).auto_chain, undefined);
+  assert.equal(formInitialFromItem({ id: 1, name: 'n', body: 'b', auto_kind: 'process_completed', auto_chain: { region: 'seoul_gyeonggi' } }).chainRegion, 'seoul_gyeonggi');
+  assert.equal(formInitialFromItem({ id: 1, name: 'n', body: 'b', auto_kind: 'process_completed', auto_chain: { subject: 's' } }).chainRegion, '');
+
   // 기존에 hadChain 이 true 였는데 모두 비우면 auto_chain: null 로 명시 삭제
   const cleared = buildSaveBody({
     name: 'n',

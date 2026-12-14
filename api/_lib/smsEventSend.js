@@ -4,6 +4,7 @@
 import crypto from 'node:crypto';
 import { hasSolapiCredentials } from './solapiMessageLog.js';
 import { getSendProvider } from './sendProvider.js';
+import { isSeoulGyeonggiAddress } from '../../shared/addressRegion.js';
 import { staffDirectory, multiPartTimeShort, templateVariableNames, waitBeforePart } from './smsManualSend.js';
 import { ALERT_ROUTES, canonicalAlertRecipientName } from './alertRoutes.js';
 import { clearPhones, cafe24Connected, pollSignups, purgeStalePhones, signupCandidates } from './cafe24.js';
@@ -363,9 +364,11 @@ async function instantCandidates(db, template, { nowMs, staff, preview }) {
   const to = new Date(nowMs).toISOString();
   if (template.auto_kind === 'member_joined') return memberCandidates(db, from, to); // 주문과 무관 — 주문 전제 경로(조회·expandItems)를 타지 않는다
   let out;
+  const regionOnly = template.auto_chain?.region === 'seoul_gyeonggi'; // 배송 주소 서울·경기만(2026-12-14): 없으면 SQL·결과 불변
+  const columns = regionOnly ? `${ORDER_COLUMNS}, o.delivery_address` : ORDER_COLUMNS;
   if (template.auto_kind === 'order_created') {
     out = await db.execute({
-      sql: `SELECT ${ORDER_COLUMNS} FROM orders o WHERE o.created_at >= ? AND o.created_at <= ? AND COALESCE(o.status, '') <> 'cancelled' ORDER BY o.id ASC LIMIT ${TARGET_LIMIT}`,
+      sql: `SELECT ${columns} FROM orders o WHERE o.created_at >= ? AND o.created_at <= ? AND COALESCE(o.status, '') <> 'cancelled' ORDER BY o.id ASC LIMIT ${TARGET_LIMIT}`,
       args: [from, to],
     });
   } else {
@@ -373,14 +376,15 @@ async function instantCandidates(db, template, { nowMs, staff, preview }) {
     if (!column || !STEPS.includes(template.auto_step)) return [];
     // 시각은 TEXT(UTC ISO). 형식이 ISO 가 아닌 값은 비교에서 빠진다(안전한 쪽).
     out = await db.execute({
-      sql: `SELECT ${ORDER_COLUMNS} FROM processes p JOIN orders o ON o.id = p.order_id
+      sql: `SELECT ${columns} FROM processes p JOIN orders o ON o.id = p.order_id
         WHERE p.step_name = ? AND p.${column} IS NOT NULL AND p.${column} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.0-9]*Z$' AND p.${column} >= ? AND p.${column} <= ? AND COALESCE(o.status, '') <> 'cancelled'
         ORDER BY o.id ASC LIMIT ${TARGET_LIMIT}`,
       args: [template.auto_step, from, to],
     });
   }
   const seenOrders = new Set();
-  const rows = (out.rows || []).filter(row => !seenOrders.has(Number(row.id)) && seenOrders.add(Number(row.id)));
+  let rows = (out.rows || []).filter(row => !seenOrders.has(Number(row.id)) && seenOrders.add(Number(row.id)));
+  if (regionOnly) rows = rows.filter(row => isSeoulGyeonggiAddress(row.delivery_address)).map(({ delivery_address: _address, ...rest }) => rest); // 주소는 거른 뒤 지운다(뒤 단계·로그·응답으로 안 넘어감)
   return expandItems(rows, template, staff, template.auto_kind);
 }
 

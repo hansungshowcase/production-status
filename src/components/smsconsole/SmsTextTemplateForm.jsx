@@ -48,6 +48,7 @@ function hasAdvancedValues(v) {
     || v.chainSales
     || (Array.isArray(v.chainDaysOff) && v.chainDaysOff.length > 0)
     || v.chainPlain
+    || v.chainRegion
     || v.chainAfter,
   );
 }
@@ -155,6 +156,7 @@ export default function SmsTextTemplateForm({ onSend, onCancel, onSaved, initial
   const [chainSales, setChainSales] = useState(v0.chainSales || '');
   const [chainDaysOff, setChainDaysOff] = useState(v0.chainDaysOff || []);
   const [chainPlain, setChainPlain] = useState(Boolean(v0.chainPlain));
+  const [chainRegion, setChainRegion] = useState(v0.chainRegion || '');
   const [chainAfter, setChainAfter] = useState(v0.chainAfter || null);
   const [hadChain, setHadChain] = useState(Boolean(v0.hadChain));
   const [meta, setMeta] = useState({ steps: [], staff: [], ata: [] });
@@ -349,6 +351,7 @@ export default function SmsTextTemplateForm({ onSend, onCancel, onSaved, initial
     autoCatchupDaily: catchupShown ? catchupDaily : '',
     autoSales: dateKind ? chainSales : '',
     autoDaysOff: dateKind ? chainDaysOff : [],
+    autoRegion: immKind ? chainRegion : '',
     autoFrom: !ataTemplate ? chainFrom : '',
     sendCost: { type: costEst.type, unit: costEst.unit, fallback_unit: costEst.fallbackUnit },
   } : null;
@@ -359,9 +362,10 @@ export default function SmsTextTemplateForm({ onSend, onCancel, onSaved, initial
   const showAdvRepeat = Boolean((dayKind && !ataTemplate) || dateKind);
   const showAdvSales = Boolean(dateKind && audience !== AUDIENCE_SALES);
   const showAdvDaysOff = Boolean(dateKind);
+  const showAdvRegion = Boolean(immKind);
   const showAdvPlain = Boolean(autoKind && (!ataTemplate || chainPlain));
   const showAdvCatchup = autoKind === AUTO_KIND;
-  const showAdvSection = showAdvSubject || showAdvFrom || showAdvRepeat || showAdvSales || showAdvDaysOff || showAdvCopy || showAdvPlain || (showAdvCatchup && catchupOn) || Boolean(chainAfter);
+  const showAdvSection = showAdvSubject || showAdvFrom || showAdvRepeat || showAdvSales || showAdvDaysOff || showAdvRegion || showAdvCopy || showAdvPlain || (showAdvCatchup && catchupOn) || Boolean(chainAfter);
 
   const activeAdvItems = [
     showAdvSubject && chainSubject.trim(),
@@ -369,6 +373,7 @@ export default function SmsTextTemplateForm({ onSend, onCancel, onSaved, initial
     showAdvRepeat && (sendFrom || (dayKind && Number(repeat) > 1) || (dateKind && (Boolean(daily) || weekdays))),
     showAdvSales && chainSales.trim(),
     showAdvDaysOff && chainDaysOff.length > 0,
+    showAdvRegion && Boolean(chainRegion),
     showAdvCopy && copyTo.trim(),
     showAdvPlain && chainPlain,
     showAdvCatchup && catchupOn,
@@ -380,7 +385,7 @@ export default function SmsTextTemplateForm({ onSend, onCancel, onSaved, initial
     leadSource, name, body, images, autoKind, days, sendFrom, repeat, interval, offsetDir, offsetDays,
     unlessStep, unlessMode, daily, weekdays, step, audience, staff, ataTemplate, bmsButtons, sendTime,
     copyTo, catchupOn, catchupFrom, catchupAt, catchupDaily,
-    chainSubject, chainFrom, chainSales, chainDaysOff, chainPlain, chainAfter, hadChain,
+    chainSubject, chainFrom, chainSales, chainDaysOff, chainPlain, chainRegion, chainAfter, hadChain,
   });
   const applyValues = v => {
     setName(v.name); setBody(v.body); setImages(v.images); setAutoKind(v.autoKind); setDays(v.days); setSendFrom(v.sendFrom); setRepeat(v.repeat); setInterval(v.interval);
@@ -390,7 +395,7 @@ export default function SmsTextTemplateForm({ onSend, onCancel, onSaved, initial
     setBmsButtons(v.bmsButtons || []); setSendTime(v.sendTime); setCopyTo(v.copyTo || '');
     setCatchupOn(v.catchupOn); setCatchupFrom(v.catchupFrom); setCatchupAt(v.catchupAt); setCatchupDaily(v.catchupDaily || ''); setCatchupReveal(false); setLeadSource(v.leadSource || '');
     setChainSubject(v.chainSubject || ''); setChainFrom(v.chainFrom || ''); setChainSales(v.chainSales || '');
-    setChainDaysOff(v.chainDaysOff || []); setChainPlain(Boolean(v.chainPlain)); setChainAfter(v.chainAfter || null); setHadChain(Boolean(v.hadChain));
+    setChainDaysOff(v.chainDaysOff || []); setChainPlain(Boolean(v.chainPlain)); setChainRegion(v.chainRegion || ''); setChainAfter(v.chainAfter || null); setHadChain(Boolean(v.hadChain));
     setAdMark(adMarkOf(v));
     if (hasAdvancedValues(v)) setAdvancedOpen(true);
     setImageError('');
@@ -501,6 +506,7 @@ export default function SmsTextTemplateForm({ onSend, onCancel, onSaved, initial
             sales: fDate ? f.chainSales : '',
             daysOff: fDate ? f.chainDaysOff : [],
             plain: f.autoKind ? f.chainPlain : false,
+            region: isImmediateKind(f.autoKind) ? f.chainRegion : '',
             after: f.autoKind ? f.chainAfter : null,
             hadChain: Boolean(f.hadChain),
           },
@@ -991,6 +997,15 @@ export default function SmsTextTemplateForm({ onSend, onCancel, onSaved, initial
                         })}
                       </div>
                     </div>
+                  ) : null}
+
+                  {showAdvRegion ? (
+                    <label className="stf-field">배송 주소 지역 (선택)
+                      <select value={chainRegion} aria-label="배송 주소 지역" onChange={event => setChainRegion(event.target.value)}>
+                        <option value="">전체</option>
+                        <option value="seoul_gyeonggi">서울·경기만</option>
+                      </select>
+                    </label>
                   ) : null}
 
                   {showAdvCopy ? (

@@ -182,6 +182,7 @@ export const AUTO_KIND_ORDER_CREATED = 'order_created';
 export const AUTO_KIND_PROCESS_STARTED = 'process_started';
 export const AUTO_KIND_PROCESS_COMPLETED = 'process_completed';
 export const IMMEDIATE_KINDS = [AUTO_KIND_ORDER_CREATED, AUTO_KIND_PROCESS_STARTED, AUTO_KIND_PROCESS_COMPLETED];
+export const REGION_KINDS = IMMEDIATE_KINDS; // 배송 주소 지역 조건이 동작하는 종류(서버 smsEventSend.instantCandidates 와 같다)
 export const AUTO_KIND_MEMBER_JOINED = 'member_joined';
 export const AUTO_KIND_LEAD_PLUS = 'lead_plus_days';
 // 가입·문의 후 대상(접수 표 source): ''(가입·문의 모두) · 'cafe24'(회원가입) · 'airtable'(견적 문의)
@@ -409,7 +410,8 @@ export function buildSaveBody({ id, name, body, image, images, auto, chain }) {
     const daysOff = isDateKind(auto.kind) && Array.isArray(chain?.daysOff)
       ? [...new Set(chain.daysOff.filter((day) => DAY_OFF_IDS.includes(day)))]
       : [];
-    if (!after && !subject && !from && !plain && !sales && !daysOff.length) {
+    const region = chain?.region === 'seoul_gyeonggi' && REGION_KINDS.includes(auto.kind) ? 'seoul_gyeonggi' : '';
+    if (!after && !subject && !from && !plain && !sales && !daysOff.length && !region) {
       return chain?.hadChain ? { auto_chain: null } : {};
     }
     return {
@@ -420,6 +422,7 @@ export function buildSaveBody({ id, name, body, image, images, auto, chain }) {
         ...(plain ? { plain: true } : {}),
         ...(sales ? { sales } : {}),
         ...(daysOff.length ? { days_off: daysOff } : {}),
+        ...(region ? { region } : {}),
       },
     };
   };
@@ -470,6 +473,7 @@ export function formValuesFromItem(item) {
     chainSales: String(i.chainSales || ''),
     chainDaysOff: Array.isArray(i.chainDaysOff) ? i.chainDaysOff.filter((d) => DAY_OFF_IDS.includes(d)) : [],
     chainPlain: Boolean(i.chainPlain),
+    chainRegion: i.chainRegion === 'seoul_gyeonggi' ? 'seoul_gyeonggi' : '',
     chainAfter: Number.isInteger(chainAfterNum) && chainAfterNum > 0 ? chainAfterNum : null,
     hadChain: Boolean(i.hadChain),
   };
@@ -613,9 +617,9 @@ export function autoTargetText(entry) {
       : joinDot(`카페24 ${flow} 접수 즉시(켠 뒤 24시간 안 접수)`, '번호당 1번');
   }
   if (kind === AUTO_KIND_MEMBER_JOINED) return '카페24 회원가입 즉시(켠 뒤 24시간 안 가입) · 번호당 1번';
-  if (kind === AUTO_KIND_ORDER_CREATED) return '주문 등록 즉시(켠 뒤 24시간 안 등록) · 취소 주문 제외 · 번호·주문당 1번';
+  if (kind === AUTO_KIND_ORDER_CREATED) return `주문 등록 즉시(켠 뒤 24시간 안 등록) · 취소 주문 제외${entry?.autoRegion === 'seoul_gyeonggi' ? ' · 배송 주소 서울·경기만' : ''} · 번호·주문당 1번`;
   if (kind === AUTO_KIND_PROCESS_STARTED || kind === AUTO_KIND_PROCESS_COMPLETED) {
-    return joinDot(`${entry.autoStep || '고른'} 공정 ${kind === AUTO_KIND_PROCESS_STARTED ? '시작' : '완료'} 시각이 기록된 주문(켠 뒤 24시간 안)`, '취소 주문 제외', '번호·주문당 1번');
+    return joinDot(`${entry.autoStep || '고른'} 공정 ${kind === AUTO_KIND_PROCESS_STARTED ? '시작' : '완료'} 시각이 기록된 주문(켠 뒤 24시간 안)`, '취소 주문 제외', entry?.autoRegion === 'seoul_gyeonggi' ? '배송 주소 서울·경기만' : '', '번호·주문당 1번');
   }
   return '';
 }
@@ -773,6 +777,7 @@ export function myTextSection(items) {
       autoOffset: Number(item.auto_offset) || 0,
       autoDaily: item.auto_daily === 'until' || item.auto_daily === 'ongoing' || item.auto_daily === 'once' ? item.auto_daily : '',
       autoSales: String(item.auto_chain?.sales || ''),
+      autoRegion: item.auto_chain?.region === 'seoul_gyeonggi' ? 'seoul_gyeonggi' : '',
       autoDaysOff: Array.isArray(item.auto_chain?.days_off) ? item.auto_chain.days_off : [],
       autoFrom: String(item.auto_chain?.from || ''),
       autoWeekdays: Boolean(item.auto_weekdays),
@@ -831,6 +836,7 @@ export function formInitialFromItem(item) {
     chainSales: String(chain?.sales || ''),
     chainDaysOff: Array.isArray(chain?.days_off) ? chain.days_off.filter((d) => DAY_OFF_IDS.includes(d)) : [],
     chainPlain: chain?.plain === true,
+    chainRegion: chain?.region === 'seoul_gyeonggi' ? 'seoul_gyeonggi' : '',
     chainAfter: Number.isInteger(chainAfterNum) && chainAfterNum > 0 ? chainAfterNum : null,
     hadChain: Boolean(chain),
   };

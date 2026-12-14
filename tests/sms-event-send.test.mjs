@@ -284,6 +284,24 @@ test('즉시형 ① 공정 완료 사건: 켠 시각 이후 것만 나가고, �
   assert.match(db.state.sends[0].dedupe_key, /:1:process_completed$/);
 });
 
+test('즉시형 region=seoul_gyeonggi 는 서울·경기 주소 주문만 보내고 주소를 안 넘기며, region 이 없으면 SQL·대상이 전과 같다', async () => {
+  const done = '2026-11-20T00:30:00.000Z';
+  const orders = [mkOrder(1, { delivery_address: '서울 강남구 테헤란로 1' }), mkOrder(2, { delivery_address: '부산 해운대구' }), mkOrder(3, { delivery_address: '' })];
+  const processes = [1, 2, 3].map(order_id => ({ order_id, step_name: '포장', status: 'completed', completed_at: done }));
+  const dbOn = instantDb({ orders, processes });
+  const providerOn = fakeProvider();
+  const on = await go(dbOn, providerOn, itpl({ auto_chain: { subject: '', from: '', plain: false, region: 'seoul_gyeonggi' } }));
+  assert.equal(on.claimed, 1);
+  assert.deepEqual(providerOn.calls.send[0].messages.map(m => m.to), ['01000000001']);
+  assert.ok(dbOn.state.procSql[0].t.includes('o.delivery_address'));
+  assert.equal(JSON.stringify(providerOn.calls.send).includes('테헤란로'), false);
+  const dbOff = instantDb({ orders, processes });
+  const providerOff = fakeProvider();
+  const off = await go(dbOff, providerOff, itpl());
+  assert.equal(off.claimed, 3);
+  assert.equal(dbOff.state.procSql[0].t.includes('delivery_address'), false);
+});
+
 test('즉시형 ② 야간에는 무동작, 아침 첫 실행에서 야간에 생긴 사건이 나간다', async () => {
   const db = instantDb({
     orders: [mkOrder(1)],
