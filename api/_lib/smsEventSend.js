@@ -703,7 +703,7 @@ export async function runEventSend(template, deps = {}) {
         return message;
       });
       let result;
-      try { result = bms ? await vendor.sendBmsEach({ from, pfId, messages }, { fetchImpl }) : ata ? await vendor.sendKakaoEach({ from, pfId, messages, disableSms: env.SMS_AUTO_ATA_FALLBACK !== '1' }, { fetchImpl }) : await vendor.sendEach({ from, messages }, { fetchImpl }); } catch { result = ata ? { accepted: 0, failed: messages.length, uncertain: false, error: bms ? '브랜드메시지 발송 호출이 실패했습니다.' : '알림톡 발송 호출이 실패했습니다.' } : { accepted: 0, failed: 0, uncertain: true, error: '보냈는지 확인하지 못했습니다.' }; } // 알림톡의 예외는 접수 전 실패라 다시 시도할 수 있게 통째 실패로 본다(문자 갈래는 그대로)
+      try { result = bms ? await vendor.sendBmsEach({ from, pfId, messages }, { fetchImpl }) : ata ? await vendor.sendKakaoEach({ from, pfId, messages, disableSms: env.SMS_AUTO_ATA_FALLBACK === '0' }, { fetchImpl }) : await vendor.sendEach({ from, messages }, { fetchImpl }); } catch { result = ata ? { accepted: 0, failed: messages.length, uncertain: false, error: bms ? '브랜드메시지 발송 호출이 실패했습니다.' : '알림톡 발송 호출이 실패했습니다.' } : { accepted: 0, failed: 0, uncertain: true, error: '보냈는지 확인하지 못했습니다.' }; } // 알림톡의 예외는 접수 전 실패라 다시 시도할 수 있게 통째 실패로 본다(문자 갈래는 그대로)
       if (result.groupId) groupIds.push(result.groupId);
       const partOptouts = new Set((Array.isArray(result.optoutTo) ? result.optoutTo : []).map(digits).filter(Boolean));
       for (const p of partOptouts) optoutPhones.add(p);

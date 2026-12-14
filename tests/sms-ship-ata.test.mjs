@@ -95,7 +95,7 @@ test('저장: 문자로 고르면 지금과 같다(광고 문구·알림톡 칸 
   assert.equal(orderedSms.status, 201);
 });
 
-test('대상 계산: 출고일+N 이 오늘인 출고 건만 알림톡(문자 대체 끔)으로 나가고, 지난·아직인 출고분·미출고·비 010 번호는 제외, 다시 돌려도 중복 없음', async () => {
+test('대상 계산: 출고일+N 이 오늘인 출고 건만 알림톡(문자 대체 켬)으로 나가고, 지난·아직인 출고분·미출고·비 010 번호는 제외, 다시 돌려도 중복 없음', async () => {
   const db = fakeDb({ orders: [
     order(1, '010-1111-2222', '2026-11-17', '가나다'), // 정확히 3일 전 → 대상
     order(2, '010-3333-4444', '2026-11-16'), // 4일 전 → 이미 지남
@@ -107,7 +107,7 @@ test('대상 계산: 출고일+N 이 오늘인 출고 건만 알림톡(문자 �
   const out = await go(db, provider, tpl());
   assert.equal(out.claimed, 1); assert.equal(out.sent, 1);
   assert.equal(provider.calls.each.length, 0);
-  assert.deepEqual(provider.calls.kakao[0], { from: '0212345678', pfId: 'PF1', disableSms: true, messages: [{ to: '01011112222', templateId: 'KA01TP1', variables: { 고객명: '가나다' } }] });
+  assert.deepEqual(provider.calls.kakao[0], { from: '0212345678', pfId: 'PF1', disableSms: false, messages: [{ to: '01011112222', templateId: 'KA01TP1', variables: { 고객명: '가나다' } }] });
   assert.match(db.state.sends[0].dedupe_key, /^[0-9a-f]{64}:ship$/);
   assert.equal((await go(db, provider, tpl())).claimed, 0);
   assert.equal(provider.calls.kakao.length, 1);

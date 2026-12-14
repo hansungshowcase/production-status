@@ -388,7 +388,7 @@ test('알림톡 수단은 sendKakaoEach 만, 문자 수단은 sendEach 만 쓴�
   const ataVendor = provider();
   const ata = await run(fakeDb({ orders: [order(1, '010-1111-2222', '2026-11-17', '가')] }), ataVendor, base({ auto_ata_template: 'KA01TP1', images: [], auto_bms: '' }), { kakao: ataKakao });
   assert.equal(ata.sent, 1); assert.equal(ataVendor.calls.kakao.length, 1); assert.equal(ataVendor.calls.bms.length, 0); assert.equal(ataVendor.calls.each.length, 0);
-  assert.deepEqual(ataVendor.calls.kakao[0], { from: '0212345678', pfId: 'PF1', messages: [{ to: '01011112222', templateId: 'KA01TP1', variables: { 고객명: '가' } }], disableSms: true });
+  assert.deepEqual(ataVendor.calls.kakao[0], { from: '0212345678', pfId: 'PF1', messages: [{ to: '01011112222', templateId: 'KA01TP1', variables: { 고객명: '가' } }], disableSms: false });
   const smsVendor = provider();
   const sms = await run(fakeDb({ orders: [order(1, '010-1111-2222', '2026-11-17', '가')] }), smsVendor, base({ auto_ata_template: '', images: [], auto_bms: '', body: '#{고객명}님 안내', auto_audience: 'customer', auto_kind: 'ship_plus_days' }));
   assert.equal(smsVendor.calls.bms.length, 0); assert.equal(smsVendor.calls.kakao.length, 0);

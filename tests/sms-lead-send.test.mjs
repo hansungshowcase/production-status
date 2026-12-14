@@ -112,18 +112,18 @@ test('상한은 가입·문의 문구끼리만 센다: 기존 안내 5건이 있
   assert.equal(provider.calls.each[0].messages.length, 2);
 });
 
-test('알림톡이 붙으면 sendKakaoEach(문자 대체 끔, 채널·템플릿·고객명), 문자 대체는 환경값 1 일 때만 켠다, 승인 안 됐으면 선점 0', async () => {
+test('알림톡이 붙으면 sendKakaoEach(문자 대체 켬, 채널·템플릿·고객명), 문자 대체는 환경값 0 일 때만 끈다, 승인 안 됐으면 선점 0', async () => {
   reset();
   const db = fakeDb(); const provider = fakeProvider();
   await lead(db, 'a', '010-1111-2222', NOW - HOUR, '가나다');
   const out = await go(db, provider, tpl({ auto_ata_template: 'KA01TP1' }), { kakao: fakeKakao() });
   assert.equal(out.claimed, 1);
   assert.equal(provider.calls.each.length, 0);
-  assert.deepEqual(provider.calls.kakao[0], { from: '0212345678', pfId: 'PF1', disableSms: true, messages: [{ to: '01011112222', templateId: 'KA01TP1', variables: { 고객명: '가나다' } }] });
+  assert.deepEqual(provider.calls.kakao[0], { from: '0212345678', pfId: 'PF1', disableSms: false, messages: [{ to: '01011112222', templateId: 'KA01TP1', variables: { 고객명: '가나다' } }] });
   const db2 = fakeDb(); const provider2 = fakeProvider();
   await lead(db2, 'a', '010-1111-2222', NOW - HOUR);
-  await go(db2, provider2, tpl({ auto_ata_template: 'KA01TP1' }), { kakao: fakeKakao(), env: { ...ENV, SMS_AUTO_ATA_FALLBACK: '1' } });
-  assert.equal(provider2.calls.kakao[0].disableSms, false);
+  await go(db2, provider2, tpl({ auto_ata_template: 'KA01TP1' }), { kakao: fakeKakao(), env: { ...ENV, SMS_AUTO_ATA_FALLBACK: '0' } }); // 기본은 문자 대체(2026-12-14), '0' 일 때만 끈다
+  assert.equal(provider2.calls.kakao[0].disableSms, true);
   const db3 = fakeDb(); const provider3 = fakeProvider();
   await lead(db3, 'a', '010-1111-2222', NOW - HOUR);
   const notReady = await go(db3, provider3, tpl({ auto_ata_template: 'KA01TP1' }), { kakao: fakeKakao({ template: { status: 'PENDING', variables: [] } }) });

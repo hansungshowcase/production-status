@@ -157,7 +157,7 @@ test('발송: 날짜 기준(납기일) + 알림톡 → 같은 대상 조회로 �
   const out = await go(db, provider, tpl);
   assert.equal(out.sent, 1);
   assert.equal(provider.calls.each.length, 0);
-  assert.deepEqual(provider.calls.kakao[0], { from: '0212345678', pfId: 'PF1', disableSms: true, messages: [{ to: '01011112222', templateId: 'KA01TP1', variables: { 고객명: '가나다' } }] });
+  assert.deepEqual(provider.calls.kakao[0], { from: '0212345678', pfId: 'PF1', disableSms: false, messages: [{ to: '01011112222', templateId: 'KA01TP1', variables: { 고객명: '가나다' } }] });
   assert.equal((await go(db, provider, tpl)).claimed, 0);
 });
 
