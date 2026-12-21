@@ -9,7 +9,7 @@ import { getSendProvider } from './_lib/sendProvider.js';
 import { classify, normalizeChannel } from '../shared/smsTemplateKinds.js';
 import { getDb } from './_lib/db.js';
 import { listScheduledSends, runKakaoSend, runSend, runSendCancel, sendOptions, staffDirectory } from './_lib/smsManualSend.js';
-import { deleteTextTemplate, getTextTemplate, listTextTemplates, saveTextTemplate } from './_lib/smsTextTemplates.js';
+import { deleteTextTemplate, getTextTemplate, listTextTemplates, saveTextTemplate, setAutoCopyTo } from './_lib/smsTextTemplates.js';
 import { STEPS } from './_lib/steps.js';
 import { cafe24Connected } from './_lib/cafe24.js';
 import { authEnabled } from './_lib/auth.js';
@@ -18,7 +18,7 @@ import { catchupPreview } from './_lib/smsEventSend.js';
 import { readSolapiHealth } from './_lib/solapiHealth.js';
 
 const RESOURCES = new Set(['overview', 'templates', 'usage', 'categories', 'scope', 'sent', 'usage_sent', 'send', 'text_templates', 'text_template', 'auto_status', 'auto_status_batch', 'auto_meta', 'optouts', 'catchup_preview']);
-const ACTIONS = new Set(['create', 'update', 'rename', 'inspect', 'cancel_inspect', 'delete', 'send', 'text_template_save', 'text_template_delete', 'send_cancel', 'kakao_image_upload', 'auto_toggle', 'auto_test', 'optout_add', 'optout_delete', 'auto_mark_sent']);
+const ACTIONS = new Set(['create', 'update', 'rename', 'inspect', 'cancel_inspect', 'delete', 'send', 'text_template_save', 'text_template_delete', 'auto_copy_set', 'send_cancel', 'kakao_image_upload', 'auto_toggle', 'auto_test', 'optout_add', 'optout_delete', 'auto_mark_sent']);
 const USAGE_DAYS = 7;
 const USAGE_TTL_MS = 10 * 60 * 1000;
 const DAY_MS = 86400000;
@@ -318,6 +318,12 @@ async function handlePost(req, res, ctx) {
       const out = action === 'text_template_save' ? await saveTextTemplate(db, body, { staff: deps.staff, provider: deps.sendProvider, fetchImpl: opts.fetchImpl }) : await deleteTextTemplate(db, body);
       return res.status(out.status).json(out.body);
     } catch { return fail(res, 500, '문구를 저장하지 못했습니다.'); }
+  }
+  if (action === 'auto_copy_set') { // 자동 문구의 관리자 확인 번호 한 칸만 바꾼다(자동 발송 켜짐·설정은 건드리지 않는다)
+    try {
+      const out = await setAutoCopyTo(deps.db || getDb(), body);
+      return res.status(out.status).json(out.body);
+    } catch { return fail(res, 500, '확인 번호를 저장하지 못했습니다.'); }
   }
   if (action === 'auto_mark_sent') { // Make 전환용 '이미 보냄' 기록(실제 발송 없음). 관리자 로그인이 켜져 있으면 관리자만, 같은 출처·쓰기 잠금은 위에서 이미 확인했다.
     if ((authEnabled() || req.auth) && req.auth?.role !== 'admin') return fail(res, 403, '관리자만 쓸 수 있습니다.');

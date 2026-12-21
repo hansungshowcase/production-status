@@ -583,6 +583,27 @@ async function buildBmsConfig(db, { id, auto, body, photo, photos, provider, fet
   return { json: JSON.stringify(cfg) };
 }
 
+// 자동 문구의 관리자 확인 번호(auto_copy_to) 한 칸만 바꾼다. 자동 발송 켜짐·설정·본문은 건드리지 않는다. 빈 번호는 사본 끄기.
+export async function setAutoCopyTo(db, input) {
+  const rawIds = Array.isArray(input?.ids) ? input.ids : [input?.id];
+  const ids = [...new Set(rawIds)];
+  if (!ids.length || ids.length > 30 || !ids.every(v => Number.isInteger(v) && v > 0)) return bad('올바른 문구가 아닙니다.');
+  const raw = input?.copy_to;
+  if (typeof raw !== 'string') return bad('사본 받을 번호가 휴대폰 번호 형식이 아닙니다.');
+  const number = raw.replace(/\D/g, '');
+  if ((number || raw.trim()) && !/^01[016789]\d{7,8}$/.test(number)) return bad('사본 받을 번호가 휴대폰 번호 형식이 아닙니다.');
+  await ensureTextTemplateSchema(db);
+  const marks = ids.map(() => '?').join(', ');
+  const found = await db.execute({ sql: `SELECT id, name, auto_kind, auto_audience, auto_ata_template FROM sms_text_templates WHERE id IN (${marks})`, args: ids });
+  const rows = found.rows || [];
+  if (ids.some(id => !rows.some(r => Number(r.id) === id))) return bad('문구를 찾을 수 없습니다.', 404);
+  if (rows.some(r => !r.auto_kind)) return bad('자동 발송이 없는 문구에는 확인 번호를 넣을 수 없습니다.');
+  if (rows.some(r => (r.auto_audience === 'staff' || r.auto_audience === 'sales') && !r.auto_ata_template)) return bad('고객에게 나가는 자동 문구에만 확인 번호를 넣을 수 있습니다.');
+  const out = await db.execute({ sql: `UPDATE sms_text_templates SET auto_copy_to = ? WHERE id IN (${marks}) RETURNING id, auto_copy_to`, args: [number, ...ids] });
+  const items = (out.rows || []).map(r => ({ id: Number(r.id), auto_copy_to: r.auto_copy_to })).sort((a, b) => a.id - b.id);
+  return ok({ items });
+}
+
 export async function deleteTextTemplate(db, input) {
   const id = Number(input?.id);
   if (!(Number.isInteger(id) && id > 0)) return bad('올바른 문구가 아닙니다.');
