@@ -109,7 +109,11 @@ test('납기 경과 알림 정의는 전부 자동 카탈로그화되고 기존 
 test('고객 알림은 실제 실행 설정과 정책 중단을 구분한다', () => {
   const ready = readyEnv();
   assert.equal(itemById(ready, 'customer_ordered').configuration.status, 'ready');
-  assert.equal(itemById(ready, 'customer_ordered').configuration.channel, '알림톡 우선 · 문자 대체');
+  assert.equal(itemById(ready, 'customer_ordered').configuration.channel, '문자(LMS)');
+  const ata = { ...ready, CUSTOMER_NOTIFY_CHANNEL: 'alimtalk' };
+  assert.equal(itemById(ata, 'customer_ordered').configuration.channel, '알림톡 우선 · 문자 대체');
+  assert.equal(itemById({ ...ata, KAKAO_PF_ID: '', SMS_SENDER: '' }, 'customer_ordered').configuration.status, 'incomplete');
+  assert.equal(itemById({ ...ready, SMS_SENDER: '' }, 'customer_ordered').configuration.status, 'incomplete');
   assert.equal(itemById({ ...ready, NOTIFY_STARTED: '0' }, 'customer_started').configuration.status, 'incomplete');
   assert.equal(itemById({ ...ready, CRON_SECRET: '' }, 'customer_packed').configuration.status, 'conditional');
   assert.equal(itemById({ ...ready, SOLAPI_API_KEY: '', SOLAPI_API_SECRET: '' }, 'customer_ordered').configuration.status, 'test');

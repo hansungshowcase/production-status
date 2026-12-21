@@ -50,6 +50,7 @@ const EXACT_TEXT_PRESENTATION = Object.freeze({
 
 const CHANNEL_PRESENTATION = Object.freeze({
   LMS: '장문문자',
+  '문자(LMS)': '장문문자',
   lms: '장문문자',
   alimtalk: '카카오 알림톡',
   알림톡: '카카오 알림톡',

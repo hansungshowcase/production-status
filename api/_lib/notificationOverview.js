@@ -1,3 +1,4 @@
+import { customerNotifyChannel } from './notify.js';
 import { ALERT_ROUTES, canonicalAlertRecipientName } from './alertRoutes.js';
 import { INTERNAL_ALERT_CONTACTS } from './internalProductionAlerts.js';
 import { buildNotificationExample } from './notificationExamples.js';
@@ -69,13 +70,14 @@ function customerConfiguration(env, milestone) {
   const hasTemplate = configured(env[`SOLAPI_TPL_${milestone.toUpperCase()}`]);
   const hasProfile = configured(env.KAKAO_PF_ID);
   const hasSender = phoneConfigured(env.SMS_SENDER);
-  const channel = hasTemplate && hasProfile ? '알림톡 우선 · 문자 대체' : 'LMS';
+  const alimtalkMode = customerNotifyChannel(env) === 'alimtalk' && hasTemplate && hasProfile;
+  const channel = alimtalkMode ? '알림톡 우선 · 문자 대체' : '문자(LMS)';
 
   if (!hasSolapi) {
     return configuration('test', '메시지 제공사 설정이 없어 실제 전송 없이 테스트 기록만 남습니다.', channel);
   }
-  if (!(hasTemplate && hasProfile) && !hasSender) {
-    return configuration('incomplete', '알림톡 조합 또는 LMS 발신번호 설정이 필요합니다.', channel);
+  if (!alimtalkMode && !hasSender) {
+    return configuration('incomplete', 'LMS 발신번호(SMS_SENDER) 설정이 필요합니다.', channel);
   }
   if (!configured(env.CRON_SECRET)) {
     return configuration('conditional', '이벤트 발송은 가능하지만 08:30 대기·재시도 실행 설정이 없습니다.', channel);

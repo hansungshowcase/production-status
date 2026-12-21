@@ -146,7 +146,6 @@ export function buildMessage(order, milestone, trackUrl, extra = {}) {
         `- 예상 출고일: ${예상출고일}`,
         ...linkBlock,
         '',
-        '단계별로 진행 알림을 보내드립니다.',
         ...footer.slice(1),
       ];
       break;
@@ -301,22 +300,29 @@ export async function solapiSend(message, channel, { fetchImpl = fetch, sleep = 
   }
 }
 
-// 고객 발송: 알림톡(템플릿 env 있을 때) 시도 + disableSms:false 로 문자 자동 대체.
-// 템플릿 코드 없으면 LMS 직발송(SMS_SENDER 필수). 솔라피 env 없으면 dry_run.
+// 고객 현황 알림의 발송 방식 (사장님 2026-12-21 "알림톡은 필요없는데 왜 알림톡이 날라가는거야" → "2번").
+// 기본은 문자(LMS) 직발송이다. CUSTOMER_NOTIFY_CHANNEL=alimtalk 일 때만 예전처럼 알림톡 우선(문자 대체)으로 보낸다.
+export function customerNotifyChannel(env = process.env) {
+  return String(env?.CUSTOMER_NOTIFY_CHANNEL || '').trim().toLowerCase() === 'alimtalk' ? 'alimtalk' : 'lms';
+}
+
+// 고객 발송: 기본은 LMS 직발송(SMS_SENDER 필수). 솔라피 env 없으면 dry_run.
+// CUSTOMER_NOTIFY_CHANNEL=alimtalk 이고 템플릿 env 가 있을 때만 알림톡 시도 + disableSms:false 로 문자 자동 대체.
 async function sendCustomerMessage({ to, subject, text, variables, templateEnv, customFields }) {
   const templateId = templateEnv ? process.env[templateEnv] : null;
   const pfId = process.env.KAKAO_PF_ID;
   const from = normalizePhone(process.env.SMS_SENDER);
+  const useAlimtalk = customerNotifyChannel() === 'alimtalk' && !!(pfId && templateId);
 
   if (!solapiConfigured()) {
-    return missingCredentialsResult(pfId && templateId ? 'alimtalk' : 'lms');
+    return missingCredentialsResult(useAlimtalk ? 'alimtalk' : 'lms');
   }
 
   // 실발송 여부는 위 solapiConfigured() 하나로만 판단한다.
   // 2026-07-09 dca9af0 이 여기에 영업/관리자 인증 활성 여부를 보는 게이트를 추가했는데,
   // 그 비밀번호를 쓰지 않는 이 배포에서는 항상 막혀 고객 알림이 한 달간 전량 차단됐다
   // (notification_log 실패 506건). 인증 설정과 고객 문자 발송은 별개 관심사이므로 결합을 되돌린다.
-  if (pfId && templateId) {
+  if (useAlimtalk) {
     const kakaoVariables = {};
     for (const [k, v] of Object.entries(variables || {})) {
       kakaoVariables[`#{${k}}`] = String(v ?? '');
