@@ -118,6 +118,8 @@ function AppRoutes() {
 function AppShell({ appReady, isOffline }) {
   const { pathname } = useLocation();
   const isPublicGuideRoute = pathname === '/guide' || pathname.startsWith('/guide/');
+  // 고객 현황 화면(/track/…)에는 직원용 '앱 설치' 안내 창을 띄우지 않는다.
+  const isPublicTrackRoute = pathname === '/track' || pathname.startsWith('/track/');
 
   return (
     <>
@@ -125,7 +127,7 @@ function AppShell({ appReady, isOffline }) {
       {!appReady && !isPublicGuideRoute && <SplashScreen />}
       <MobileHeaderBar />
       <OfflineBanner show={isOffline} />
-      {!isPublicGuideRoute && <InstallPrompt />}
+      {!isPublicGuideRoute && !isPublicTrackRoute && <InstallPrompt />}
       <ChunkErrorBoundary>
         <Suspense fallback={<PageLoader />}>
           <AppRoutes />

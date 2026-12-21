@@ -23,8 +23,8 @@ test('황보민수 고객 문의는 기존 SMS 버튼으로 연결한다', () =>
   assert.deepEqual(resolveInquiryRoute(' 황보민수 '), {
     kind: 'sms',
     manager: '황보민수',
-    href: 'sms:01029150220',
-    phone: '010-2915-0220',
+    href: 'sms:01041884237',
+    phone: '010-4188-4237',
   });
 });
 

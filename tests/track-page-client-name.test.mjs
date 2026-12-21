@@ -33,5 +33,5 @@ test('내부 정보는 여전히 응답에 담기지 않는다', () => {
     );
   }
   // 공정 목록에 작업자 이름이 붙으면 안 된다.
-  assert.match(trackApi, /steps: processes\.map\(p => \(\{ name: p\.step_name, status: p\.status \}\)\)/);
+  assert.match(trackApi, /steps: processes\.map\(p => \(\{ name: p\.step_name, status: shippedOrder \? 'completed' : p\.status \}\)\)/);
 });

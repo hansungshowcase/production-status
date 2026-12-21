@@ -54,7 +54,12 @@ export async function handleTrack(req, res, dependencies = {}) {
     args: [order.id],
   });
 
-  const completed = processes.filter(p => p.status === 'completed').length;
+  // 출고된 주문은 포장 완료를 누르지 않고 출고 처리된 경우도 고객에게는 공정이 모두 끝난 것으로 보인다.
+  // 고객용 응답에서만 완료로 내리고 DB 값은 바꾸지 않는다.
+  const shippedOrder = order.status === 'shipped';
+  const completed = shippedOrder
+    ? processes.length
+    : processes.filter(p => p.status === 'completed').length;
   const inProgress = processes.find(p => p.status === 'in_progress');
   const nextWaiting = processes.find(p => p.status === 'waiting');
   const current_step = order.status === 'shipped'
@@ -110,7 +115,7 @@ export async function handleTrack(req, res, dependencies = {}) {
     ship_date: order.ship_date || null,
     progress: { completed, total: processes.length },
     current_step,
-    steps: processes.map(p => ({ name: p.step_name, status: p.status })), // 작업자명 제외
+    steps: processes.map(p => ({ name: p.step_name, status: shippedOrder ? 'completed' : p.status })), // 작업자명 제외
     packing_photo_url,
   });
 }

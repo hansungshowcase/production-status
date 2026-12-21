@@ -293,7 +293,7 @@ test('SalesOrderCard와 App에 라벨 출력 버튼과 /guide/:token 공개 라�
   assert.match(modalSource, /onCloseRef\.current/);
   assert.match(appSource, /<Route path="\/guide" element=\{<GuidePage \/>\} \/>/);
   assert.match(appSource, /<Route path="\/guide\/:token" element=\{<GuidePage \/>\} \/>/);
-  assert.match(appSource, /!isPublicGuideRoute && <InstallPrompt \/>/);
+  assert.match(appSource, /!isPublicGuideRoute && !isPublicTrackRoute && <InstallPrompt \/>/);
   assert.doesNotMatch(guideSource, /data\.product_type|data\?\.product_type/);
   assert.match(guideSource, /if \(!hasToken\)/);
   assert.match(guideSource, /queryPresetKey === DEFAULT_SHOWCASE_SETTING\.key/);

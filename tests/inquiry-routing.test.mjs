@@ -3,12 +3,21 @@ import test from 'node:test';
 
 import { resolveInquiryRoute } from '../src/pages/inquiryRouting.js';
 
-test('Given 이준형 담당자 When 라우팅을 결정하면 Then 카카오 경로를 선택한다', () => {
+test('Given 이준형 담당자 When 라우팅을 결정하면 Then SMS 경로와 번호를 제공한다', () => {
   const route = resolveInquiryRoute('  이준형  ');
 
-  assert.equal(route.kind, 'kakao');
+  assert.equal(route.kind, 'sms');
   assert.equal(route.manager, '이준형');
-  assert.equal(route.href, 'http://pf.kakao.com/_vxmpfn/chat');
+  assert.equal(route.href, 'sms:01077314237');
+  assert.equal(route.phone, '010-7731-4237');
+});
+
+test('Given 황보민수 담당자 When 라우팅을 결정하면 Then 새 SMS 번호를 제공한다', () => {
+  const route = resolveInquiryRoute('황보민수');
+
+  assert.equal(route.kind, 'sms');
+  assert.equal(route.href, 'sms:01041884237');
+  assert.equal(route.phone, '010-4188-4237');
 });
 
 test('Given 신은철 담당자 When 라우팅을 결정하면 Then SMS 경로와 번호를 제공한다', () => {
