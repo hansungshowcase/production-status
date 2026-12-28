@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 import { handleSmsConsole } from '../api/sms-console.js';
 import { _resetTextTemplateSchemaForTest, saveTextTemplate } from '../api/_lib/smsTextTemplates.js';
-import { _resetEventSchemaForTest, fillVars, orderVars, runEventSend, runEventSendAll, runInstantSendAll } from '../api/_lib/smsEventSend.js';
+import { _resetEventSchemaForTest, ataSendVars, fillVars, orderVars, runEventSend, runEventSendAll, runInstantSendAll } from '../api/_lib/smsEventSend.js';
 import { byteLength, classifyText, SMS_MAX_BYTES } from '../api/_lib/sendProvider.js';
 import { runTimedSendAll } from '../api/_lib/smsAutoSend.js';
 
@@ -171,6 +171,15 @@ test('변수 치환: 주문 변수 채움, 값의 #{ } 제거, 고객용은 제�
   assert.equal(fillVars(CUSTOMER_BODY, vars), '김철수님, 주문 HS-2026-0001(슬라이딩 1200×600×1800mm, 3대) 출고 예정일은 2026-11-26 입니다. https://x/track/T');
   assert.equal(fillVars('#{제품}', vars), '#{제품}');
   assert.equal(fillVars('#{제품}', orderVars(order, 'staff')), '쇼케이스');
+});
+
+test('호칭 겹침: 바로 뒤에 대표님이 있을 때만 이름 끝 호칭을 떼고, 알림톡 변수 값에서도 뗀다(2026-12-28)', () => {
+  const vars = { 고객명: '홍길동 대표님', 업체명: '홍길동 대표', 제품: '대표님' };
+  assert.equal(fillVars('#{고객명} 대표님, #{업체명}대표님. #{제품} 대표님', vars), '홍길동 대표님, 홍길동대표님. 대표님 대표님');
+  assert.equal(fillVars('#{고객명}님 #{고객명} 안녕하세요 #{고객명}\n대표님', vars), '홍길동 대표님님 홍길동 대표님 안녕하세요 홍길동 대표님\n대표님');
+  const item = { vars: { ...vars } };
+  assert.deepEqual(ataSendVars(item, ['고객명', '업체명']), { 고객명: '홍길동', 업체명: '홍길동', 제품: '대표님' });
+  assert.deepEqual(item.vars, vars);
 });
 
 test('켜진 안내 문구의 새 칸(offset·공정·받는 사람·직원)이 바뀌면 꺼진다', async () => {

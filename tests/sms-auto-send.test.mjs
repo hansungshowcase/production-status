@@ -221,6 +221,14 @@ test('사진 2장 → 사진 올리기 2번·발송 호출 3번(받는 사람 �
   assert.equal(buildParts({ name: 'n', body: BODY }, 0).length, 1);
 });
 
+test('이름이 호칭으로 끝나면 문구의 대표님과 겹치지 않고 한 번만 나간다(2026-12-28)', async () => {
+  const names = ['홍길동 대표님', '홍길동대표님', '카페 놀이터', '대표님', '국가대표'];
+  const db = setup({ template: { images: null }, orders: names.map((name, i) => order(i + 1, `010-1000-000${i}`, '2026-10-31', name)) });
+  const provider = fakeProvider();
+  await run(db, provider);
+  assert.deepEqual(provider.calls.send[0].messages.map(m => m.text.split('\n')[1].split(',')[0]), ['홍길동 대표님', '홍길동 대표님', '카페 놀이터 대표님', '고객 대표님', '국가대표 대표님']);
+});
+
 test('여러 통은 통 사이에 기다린다: 사진 2장이면 통 3개(사진·사진·본문)라 sleep 2번, 통 1개면 0번, 값 0이면 기다림 없음', async () => {
   const trace = [];
   const tracedProvider = () => { const p = fakeProvider(); const send = p.sendEach; p.sendEach = async input => { trace.push(`send${p.calls.send.length}`); return send(input); }; return p; };

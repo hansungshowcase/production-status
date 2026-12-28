@@ -114,6 +114,7 @@ const specLine = order => [order.door_type || '', orderSize(order)].filter(Boole
 const fmtDate = value => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || '')); return m ? `${m[1]}-${m[2]}-${m[3]}` : '협의 예정'; };
 const cleanValue = value => String(value ?? '').replace(/#\{|\}/g, '').replace(/\s+/g, ' ').trim();
 export const nameVars = name => { const value = cleanValue(name).slice(0, 20) || '고객'; return { 고객명: value, 업체명: value }; }; // 알림톡 변수: #{업체명} 은 #{고객명} 과 같은 값(2026-11-19 S1)
+export const dropNameTitle = name => String(name ?? '').replace(/(\s*대표님|\s+대표)$/, '') || '고객'; // 문구의 '대표님'과 겹치지 않게 이름 끝 호칭을 뗀다. '국가대표' 같은 상호는 그대로(2026-12-28 사장님 '대표님 대표님' 한 번만)
 
 export function orderVars(order, audience, trackUrl = '') {
   const qty = parsePositiveIntegerQuantity(order.quantity);
@@ -126,7 +127,11 @@ export function orderVars(order, audience, trackUrl = '') {
   return vars;
 }
 export function fillVars(body, vars) {
-  return String(body).replace(/#\{([^}]+)\}/g, (all, name) => (Object.prototype.hasOwnProperty.call(vars, name) ? vars[name] : all));
+  return String(body).replace(/#\{([^}]+)\}/g, (all, name, offset, text) => {
+    if (!Object.prototype.hasOwnProperty.call(vars, name)) return all;
+    const titled = (name === '고객명' || name === '업체명') && /^[^\S\r\n]*대표님/.test(text.slice(offset + all.length));
+    return titled ? dropNameTitle(vars[name]) : vars[name];
+  });
 }
 export const EXAMPLE_ORDER = Object.freeze({ id: 1, order_date: '2026-11-13', client_name: '홍길동', product_type: '쇼케이스', door_type: '슬라이딩', width: 1200, depth: 600, height: 1800, quantity: 1, due_date: '2026-11-20', ship_scheduled_date: '2026-11-23' });
 
@@ -529,7 +534,7 @@ export async function ataReady(templateId, { kakao = kakaoTemplates, kakaoOpts, 
 const ataVars = item => item.vars || nameVars(item.order?.client_name);
 
 // 템플릿이 #{업체명} 을 쓰지 않으면 업체명은 보내지 않는다(기존 알림톡 문구의 전송 변수는 그대로 고객명 하나).
-export const ataSendVars = (item, names) => { const vars = { ...ataVars(item) }; if (!names.includes('업체명')) delete vars.업체명; return vars; };
+export const ataSendVars = (item, names) => { const vars = { ...ataVars(item) }; if (!names.includes('업체명')) delete vars.업체명; for (const key of ATA_VARS) if (key in vars) vars[key] = dropNameTitle(vars[key]); return vars; };
 
 // plain(auto_chain.plain === true) 안내 문구는 주문 변수 필수 검사(info_needs_order_var)만 면제한다(S3). 다른 검사는 그대로.
 function infoBlocked(template, ata) {

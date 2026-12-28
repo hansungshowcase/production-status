@@ -103,7 +103,7 @@ const cleanName = value => {
   const name = String(value ?? '').replace(/#\{|\}/g, '').replace(/\s+/g, ' ').trim().slice(0, 20);
   return name || '고객';
 };
-const fillName = (body, name) => String(body).replace(/#\{고객명\}/g, cleanName(name));
+const fillName = (body, name) => fillVars(body, { 고객명: cleanName(name) });
 
 // 통 구성(MMS 1통에 사진 1장): 사진 2장 이상이면 사진 N통 + 본문 1통, 사진 1장이면 사진+본문 1통, 사진이 없으면 본문만 1통.
 export function buildParts(template, imageCount) {
