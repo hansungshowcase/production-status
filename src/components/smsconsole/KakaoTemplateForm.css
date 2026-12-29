@@ -10,6 +10,23 @@
 .smsc-form__side { position: sticky; top: 12px; min-width: 0; }
 .smsc-form__form { display: flex; flex-direction: column; gap: 16px; }
 
+.smsc-form__tip-note {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--smsc-line, #dfe3ea);
+  border-left: 4px solid var(--smsc-accent, #2457d6);
+  border-radius: 8px;
+  background: var(--smsc-accent-weak, #eaf0ff);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.smsc-form__tip-note p { margin: 0; }
+.smsc-form__tip-title { font-size: 16px; font-weight: 700; }
+.smsc-form__tip-note a { width: fit-content; max-width: 100%; color: var(--smsc-accent, #2457d6); font-weight: 600; }
+
 .smsc-form__field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .smsc-form__field label,
 .smsc-form__group legend,

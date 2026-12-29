@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   TEMPLATE_LIMITS,
   BUTTON_TYPES,
@@ -22,10 +23,13 @@ import {
   inspectFailText,
   missingFieldsText,
   moveButton,
+  parseTipDraft,
   previewTemplate,
   removeButton,
   submitSteps,
   targetKey,
+  TIP_CONTENT_LIMIT,
+  tipDraftFormValues,
   toValidationInput,
   updateButton,
   variableNameError,
@@ -62,9 +66,16 @@ export default function KakaoTemplateForm({
   mode = 'create', initial = null, targets = [], busy = false, serverError = '', onCancel, onSubmit,
 }) {
   const isEdit = mode === 'edit';
+  const location = useLocation();
+  const navigate = useNavigate();
+  const incomingTip = useMemo(() => parseTipDraft(location.hash, mode), [location.hash, mode]);
+  const [tipState, setTipState] = useState(() => incomingTip);
+  const tipDraft = tipState.draft;
+  const tipHashRef = useRef(location.hash);
   const uid = useId();
   const fid = key => `${uid}-${String(key).replace(/\./g, '-')}`;
-  const [form, setForm] = useState(() => (isEdit ? formValuesFromTemplate(initial) : { ...emptyFormValues(targets), requestInspection: true }));
+  const [form, setForm] = useState(() => (isEdit ? formValuesFromTemplate(initial)
+    : tipDraft ? tipDraftFormValues(tipDraft, targets) : { ...emptyFormValues(targets), requestInspection: true }));
   const [submitted, setSubmitted] = useState(false);
   const [stopText, setStopText] = useState('');
   const [createdId, setCreatedId] = useState(null);
@@ -74,7 +85,7 @@ export default function KakaoTemplateForm({
   const [varOpen, setVarOpen] = useState(false);
   const [varName, setVarName] = useState('');
   const [varError, setVarError] = useState('');
-  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(() => Boolean(tipDraft));
   const [imageBusy, setImageBusy] = useState(false);
   const [imageError, setImageError] = useState('');
   const narrow = useNarrow();
@@ -90,6 +101,22 @@ export default function KakaoTemplateForm({
     loadCategories().then(items => { if (live) setCategories(items); });
     return () => { live = false; aliveRef.current = false; };
   }, []);
+
+  // 새 초안 링크는 한 번만 적용하고 현재 주소에서 제거한다. 닫거나 메뉴를 이동한 뒤 일반 등록을 열 때 다시 들어오지 않는다.
+  useEffect(() => {
+    if (!incomingTip.present) { tipHashRef.current = ''; return; }
+    if (tipHashRef.current !== location.hash) {
+      setTipState(incomingTip);
+      setForm(incomingTip.draft ? tipDraftFormValues(incomingTip.draft, targets) : emptyFormValues(targets));
+      setSubmitted(false);
+      setStopText('');
+      setCreatedId(null);
+      setInspectError('');
+      setPreviewOpen(Boolean(incomingTip.draft));
+    }
+    tipHashRef.current = location.hash;
+    navigate({ pathname: location.pathname, search: location.search, hash: '' }, { replace: true });
+  }, [incomingTip, location.hash, location.pathname, location.search, navigate, targets]);
 
   // targets 가 나중에 도착해 1개뿐이면 자동 선택(create 에서 아직 비어 있을 때만)
   useEffect(() => {
@@ -114,10 +141,10 @@ export default function KakaoTemplateForm({
 
   function validateAll(current) {
     const result = validateTemplateInput(toValidationInput(current), { requireTarget: !isEdit });
-    return { ...(result.ok ? {} : result.errors), ...extraErrors(current) };
+    return { ...(result.ok ? {} : result.errors), ...extraErrors(current, tipState) };
   }
 
-  const errors = useMemo(() => (submitted ? validateAll(form) : {}), [submitted, form, isEdit]); // eslint-disable-line react-hooks/exhaustive-deps
+  const errors = useMemo(() => (submitted ? validateAll(form) : {}), [submitted, form, isEdit, tipState]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const locked = busy || pending;
   const set = patch => setForm(prev => ({ ...prev, ...patch }));
@@ -162,7 +189,7 @@ export default function KakaoTemplateForm({
     setSubmitted(true);
     setStopText('');
     const result = validateTemplateInput(toValidationInput(form), { requireTarget: !isEdit });
-    const all = { ...(result.ok ? {} : result.errors), ...extraErrors(form) };
+    const all = { ...(result.ok ? {} : result.errors), ...extraErrors(form, tipState) };
     if (Object.keys(all).length || !result.ok) {
       const key = firstErrorKey(all);
       setStopText(missingFieldsText(all));
@@ -264,6 +291,17 @@ export default function KakaoTemplateForm({
 
   const formBody = (
     <form id={fid('form')} className="smsc-form__form" onSubmit={submit} noValidate>
+      {tipDraft ? (
+        <aside className="smsc-form__tip-note" aria-label="꿀팁 알림톡 초안">
+          <strong>꿀팁 알림톡 심사 초안</strong>
+          <p className="smsc-form__tip-title">{tipDraft.title}</p>
+          <p>에어테이블 등록 {tipDraft.days}일 뒤 · 자료 신청자 전용 · 발송 예약 아님</p>
+          <p>견적 접수 자체로는 발송할 수 없습니다. 개별 고객이 해당 자료를 신청한 근거를 확인하고 카카오 심사 승인을 받은 후에만 발송할 수 있습니다.</p>
+          <a href={tipDraft.url} target="_blank" rel="noopener noreferrer">게시글 원문 확인 (글 번호 {tipDraft.articleNo}) ↗</a>
+        </aside>
+      ) : tipState.present ? (
+        <p className="smsc-form__server" role="alert">꿀팁 초안을 읽지 못했습니다. 이 창을 닫고 대시보드에서 다시 열어 주세요.</p>
+      ) : null}
       <div className="smsc-form__field">
         <label htmlFor={fid('target')}>채널 / 그룹 <b aria-hidden="true">*</b></label>
         {isEdit ? (
@@ -371,8 +409,8 @@ export default function KakaoTemplateForm({
             {varError ? <p id={`${fid('var')}-err`} className="smsc-form__error">{varError}</p> : null}
           </div>
         ) : null}
-        <textarea id={fid('content')} ref={contentRef} rows={8} value={form.content} onChange={e => set({ content: e.target.value })} disabled={locked} {...errProps('content')} />
-        <p className="smsc-form__count">{countChars(form.content)} / {TEMPLATE_LIMITS.content}</p>
+        <textarea id={fid('content')} ref={contentRef} rows={8} value={form.content} onChange={e => set({ content: e.target.value })} disabled={locked} maxLength={tipDraft ? TIP_CONTENT_LIMIT : undefined} {...errProps('content')} />
+        <p className="smsc-form__count">{countChars(form.content)} / {tipDraft ? TIP_CONTENT_LIMIT : TEMPLATE_LIMITS.content}</p>
         {errNode('content')}
       </div>
 
@@ -396,14 +434,14 @@ export default function KakaoTemplateForm({
           <div className="smsc-form__button" key={index}>
             <div className="smsc-form__buttonhead">
               <strong>버튼 {index + 1}</strong>
-              <span className="smsc-form__buttonops">
+              {!tipDraft ? <span className="smsc-form__buttonops">
                 <button type="button" className="smsc-form__btn smsc-form__btn--icon" aria-label={`버튼 ${index + 1} 위로`} disabled={locked || index === 0} onClick={() => set({ buttons: moveButton(form.buttons, index, -1) })}>▲</button>
                 <button type="button" className="smsc-form__btn smsc-form__btn--icon" aria-label={`버튼 ${index + 1} 아래로`} disabled={locked || index === form.buttons.length - 1} onClick={() => set({ buttons: moveButton(form.buttons, index, 1) })}>▼</button>
                 <button type="button" className="smsc-form__btn smsc-form__btn--small" aria-label={`버튼 ${index + 1} 삭제`} disabled={locked} onClick={() => set({ buttons: removeButton(form.buttons, index) })}>삭제</button>
-              </span>
+              </span> : null}
             </div>
             <label htmlFor={`${fid(`buttons.${index}`)}-type`}>유형</label>
-            <select id={`${fid(`buttons.${index}`)}-type`} value={button.type} disabled={locked} onChange={e => set({ buttons: updateButton(form.buttons, index, { type: e.target.value }) })}>
+            <select id={`${fid(`buttons.${index}`)}-type`} value={button.type} disabled={locked || Boolean(tipDraft)} onChange={e => set({ buttons: updateButton(form.buttons, index, { type: e.target.value }) })}>
               {Object.entries(BUTTON_TYPES).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
             </select>
             <label htmlFor={`${fid(`buttons.${index}`)}-name`}>버튼 이름 (1~{TEMPLATE_LIMITS.buttonName}자)</label>
@@ -413,6 +451,7 @@ export default function KakaoTemplateForm({
               value={button.name}
               maxLength={TEMPLATE_LIMITS.buttonName}
               disabled={locked}
+              readOnly={Boolean(tipDraft)}
               autoComplete="off"
               onChange={e => set({ buttons: updateButton(form.buttons, index, { name: e.target.value }) })}
               {...(errors[`buttons.${index}`] ? { 'aria-invalid': 'true', 'aria-describedby': `${fid(`buttons.${index}`)}-err` } : {})}
@@ -420,17 +459,17 @@ export default function KakaoTemplateForm({
             {button.type === 'WL' ? (
               <>
                 <label htmlFor={`${fid(`buttons.${index}`)}-mo`}>모바일 링크</label>
-                <input id={`${fid(`buttons.${index}`)}-mo`} type="text" inputMode="url" placeholder="https://" value={button.linkMo} disabled={locked} autoComplete="off" onChange={e => set({ buttons: updateButton(form.buttons, index, { linkMo: e.target.value }) })} />
+                <input id={`${fid(`buttons.${index}`)}-mo`} type="text" inputMode="url" placeholder="https://" value={button.linkMo} disabled={locked} readOnly={Boolean(tipDraft)} autoComplete="off" onChange={e => set({ buttons: updateButton(form.buttons, index, { linkMo: e.target.value }) })} />
                 <label htmlFor={`${fid(`buttons.${index}`)}-pc`}>PC 링크 (선택)</label>
-                <input id={`${fid(`buttons.${index}`)}-pc`} type="text" inputMode="url" placeholder="https://" value={button.linkPc} disabled={locked} autoComplete="off" onChange={e => set({ buttons: updateButton(form.buttons, index, { linkPc: e.target.value }) })} />
+                <input id={`${fid(`buttons.${index}`)}-pc`} type="text" inputMode="url" placeholder="https://" value={button.linkPc} disabled={locked} readOnly={Boolean(tipDraft)} autoComplete="off" onChange={e => set({ buttons: updateButton(form.buttons, index, { linkPc: e.target.value }) })} />
               </>
             ) : null}
             {errNode(`buttons.${index}`)}
           </div>
         ))}
-        <button id={fid('add-button')} type="button" className="smsc-form__btn" disabled={locked || !canAddButton(form.buttons)} onClick={() => set({ buttons: addButton(form.buttons, 'WL') })} {...errProps('buttons')}>
+        {!tipDraft ? <button id={fid('add-button')} type="button" className="smsc-form__btn" disabled={locked || !canAddButton(form.buttons)} onClick={() => set({ buttons: addButton(form.buttons, 'WL') })} {...errProps('buttons')}>
           + 버튼 추가
-        </button>
+        </button> : null}
         {errNode('buttons')}
       </fieldset>
 
@@ -444,6 +483,11 @@ export default function KakaoTemplateForm({
       ) : null}
 
       <div className="smsc-form__field">
+        {tipDraft ? <label className="smsc-form__check">
+          <input id={fid('tipRequestConfirmed')} type="checkbox" checked={form.tipRequestConfirmed === true} onChange={e => set({ tipRequestConfirmed: e.target.checked, requestInspection: e.target.checked })} disabled={locked} {...errProps('tipRequestConfirmed')} />
+          <span>개별 고객의 해당 자료 신청 근거를 확인했습니다</span>
+        </label> : null}
+        {errNode('tipRequestConfirmed')}
         <label className="smsc-form__check">
           <input id={fid('confirmed')} type="checkbox" checked={form.confirmed} onChange={e => set({ confirmed: e.target.checked })} disabled={locked} {...errProps('confirmed')} />
           <span>정보성 메시지만 등록할 수 있음을 확인했습니다</span>
@@ -466,7 +510,7 @@ export default function KakaoTemplateForm({
         {serverError ? <p className="smsc-form__server" role="alert">{serverError}</p> : null}
         <div className="smsc-form__actions">
           <button type="button" className="smsc-form__btn" onClick={onCancel} disabled={locked}>취소</button>
-          <button type="submit" form={fid('form')} className="smsc-form__btn smsc-form__btn--primary" disabled={locked}>
+          <button type="submit" form={fid('form')} className="smsc-form__btn smsc-form__btn--primary" disabled={locked || (tipState.present && (!tipDraft || !form.confirmed || !form.tipRequestConfirmed))}>
             {locked ? '처리 중…' : (isEdit ? '수정 저장' : (createdId ? '검수 요청' : '등록하고 검수 요청'))}
           </button>
         </div>

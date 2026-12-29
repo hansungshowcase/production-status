@@ -13,7 +13,7 @@ export const FIELD_ORDER = [
   'target', 'categoryCode', 'emphasizeType', 'messageType', 'name',
   'imageId', 'emphasizeTitle', 'emphasizeSubtitle', 'content', 'extra', 'buttons',
   'buttons.0', 'buttons.1', 'buttons.2', 'buttons.3', 'buttons.4',
-  'comment', 'confirmed',
+  'comment', 'tipRequestConfirmed', 'confirmed',
 ];
 
 export function targetKey(target) {
@@ -57,6 +57,59 @@ export function emptyFormValues(targets = []) {
     requestInspection: false,
     comment: '',
     confirmed: false,
+  };
+}
+
+const TIP_HASH_PREFIX = '#tip=';
+const TIP_BUTTON = '자료 보기';
+export const TIP_CONTENT_LIMIT = 300;
+
+// 대시보드 링크는 외부 입력이다. 꿀팁 알림톡 등록 화면에서만 해석한다.
+export function parseTipDraft(hash, mode = 'create') {
+  if (mode !== 'create' || typeof hash !== 'string' || !hash.startsWith(TIP_HASH_PREFIX)) {
+    return { present: false, draft: null };
+  }
+  const invalid = { present: true, draft: null };
+  if (hash.length > 9000) return invalid;
+  try {
+    const input = JSON.parse(decodeURIComponent(hash.slice(TIP_HASH_PREFIX.length)));
+    if (!input || input.v !== 1 || !Number.isSafeInteger(input.articleNo) || input.articleNo <= 0
+      || !Number.isInteger(input.days) || input.days < 1 || input.days > 30
+      || typeof input.title !== 'string' || !input.title.trim() || countChars(input.title) > 75
+      || typeof input.content !== 'string' || !input.content.trim() || countChars(input.content) > TIP_CONTENT_LIMIT
+      || input.button !== TIP_BUTTON || typeof input.url !== 'string') return invalid;
+
+    const root = 'https://hansungshowcase.kr/article/';
+    const path = `/1/${input.articleNo}/`;
+    const url = root + encodeURIComponent('커뮤니티') + path;
+    const normalized = input.url.replace(/%[0-9a-f]{2}/gi, part => part.toUpperCase());
+    if (input.url !== root + '커뮤니티' + path && normalized !== url) return invalid;
+    return {
+      present: true,
+      draft: {
+        title: input.title.trim().replace(/\s+/g, ' '),
+        articleNo: input.articleNo,
+        days: input.days,
+        content: input.content.replace(/\r\n?/g, '\n').trim(),
+        button: TIP_BUTTON,
+        url,
+      },
+    };
+  } catch {
+    return invalid;
+  }
+}
+
+export function tipDraftFormValues(draft, targets = []) {
+  const prefix = '꿀팁 자료 ';
+  const suffix = ` (${draft.articleNo})`;
+  const title = [...draft.title].slice(0, TEMPLATE_LIMITS.name - countChars(prefix + suffix)).join('');
+  return {
+    ...emptyFormValues(targets),
+    name: prefix + title + suffix,
+    content: draft.content,
+    buttons: [{ type: 'WL', name: draft.button, linkMo: draft.url, linkPc: draft.url }],
+    tipRequestConfirmed: false,
   };
 }
 
@@ -117,11 +170,27 @@ export function toValidationInput(form) {
 }
 
 // 확인 체크·검수 의견까지 포함한 양식 자체의 추가 오류(공용 검증이 모르는 칸).
-export function extraErrors(form) {
+export function extraErrors(form, tipState = null) {
   const errors = {};
   if (!form?.confirmed) errors.confirmed = '정보성 메시지만 등록할 수 있음을 확인해 주세요.';
   if (form?.requestInspection && countChars(String(form.comment || '').trim()) > TEMPLATE_LIMITS.comment) {
     errors.comment = `검수 의견은 ${TEMPLATE_LIMITS.comment}자까지 적을 수 있습니다.`;
+  }
+  if (tipState?.present) {
+    const draft = tipState.draft;
+    if (!draft || form?.tipRequestConfirmed !== true) {
+      errors.tipRequestConfirmed = draft
+        ? '개별 고객의 해당 자료 신청 근거를 확인해 주세요.'
+        : '올바른 꿀팁 초안을 대시보드에서 다시 열어 주세요.';
+    }
+    if (draft) {
+      const [button] = form?.buttons || [];
+      if (form?.buttons?.length !== 1 || button?.type !== 'WL' || button.name !== draft.button
+        || button.linkMo !== draft.url || button.linkPc !== draft.url) {
+        errors.buttons = '자료 보기 버튼은 불러온 꿀팁 주소와 같아야 합니다.';
+      }
+      if (countChars(form?.content) > TIP_CONTENT_LIMIT) errors.content = '꿀팁 알림톡 내용은 300자 이하로 적어 주세요.';
+    }
   }
   return errors;
 }
