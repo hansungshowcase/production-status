@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   defaultStatusFilter, filterTemplates, statusCounts, statusPills, usageCount, usageBadge, availableActions,
-  deleteDecision, deleteConfirmed, formatDate, isValidRename, splitVariables,
+  deleteDecision, deleteConfirmed, formatDate, isValidRename, kakaoTemplatePage, splitVariables,
 } from '../src/components/smsconsole/templateListModel.js';
 
 const items = [
@@ -11,6 +11,24 @@ const items = [
   { id: 'KA01C', name: '반려됨', status: 'REJECTED', supported: false, editable: false },
   { id: 'KA01D', name: '검수중', status: 'INSPECTING' },
 ];
+
+test('알림톡 직접 링크와 비동기 재정렬 시 선택된 조건이 있는 쪽을 즉시 표시', () => {
+  const rows = Array.from({ length: 60 }, (_, i) => `ata-${i}`);
+  const first = kakaoTemplatePage(rows, 1, 'ata-40');
+  assert.equal(first.page, 3);
+  assert.equal(first.rows[0], 'ata-40');
+  const next = kakaoTemplatePage(['bms-1', ...rows], 2, 'ata-39');
+  assert.equal(next.page, 3);
+  assert.ok(next.rows.includes('ata-39'));
+  assert.equal(kakaoTemplatePage(['bms-1', ...rows], 3, 'bms-1').page, 1);
+});
+
+test('수동 쪽 이동과 검색으로 기존 선택이 사라지면 요청한 쪽을 표시', () => {
+  const rows = Array.from({ length: 42 }, (_, i) => `ata-${i}`);
+  assert.equal(kakaoTemplatePage(rows, 2, '').rows[0], 'ata-20');
+  assert.equal(kakaoTemplatePage(rows, 1, 'ata-hidden').page, 1);
+  assert.deepEqual(kakaoTemplatePage([], 2, ''), { page: 1, pages: 1, rows: [] });
+});
 
 test('검색은 이름·ID, 대소문자 무시, 상태 거르기와 함께', () => {
   assert.equal(filterTemplates(items, { query: 'quote' }).length, 1);

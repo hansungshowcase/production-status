@@ -9,7 +9,7 @@ import SmsTextTemplateForm from './SmsTextTemplateForm.jsx';
 import SmsChannelStatusStrip from './SmsChannelStatusStrip.jsx';
 import {
   buildConditionSummary, channelCostOf, compactLightLabel, flowStepText, formatLastSentLabel, groupFlows,
-  isAttentionTone, isKakaoEntry, itemLight, kakaoDisplayCategory, matchesSmsQuery, paginateRows, sortByNameNumeric,
+  isAttentionTone, isKakaoEntry, itemLight, kakaoDisplayCategory, matchesSmsQuery, sortByNameNumeric,
 } from './smsTemplateListModel.js';
 import { SENDERS } from '../../../shared/smsTemplateKinds.js';
 import {
@@ -19,7 +19,7 @@ import {
 import { autoEffective, autoLightClass } from '../../../shared/smsAutoEffective.js';
 import {
   ACTION_LABELS, ataLightState, availableActions, buttonLinksOf, deleteConfirmed, deleteDecision,
-  failBadge, formatDate, isValidRename, readOnlyAudienceSections,
+  failBadge, formatDate, isValidRename, kakaoTemplatePage, readOnlyAudienceSections,
   readOnlyKakaoItems, statusInfo, statusPills, templateAudienceKind, templateExtras,
   usageBadge, usageCount, usageFail, usageLastAt, usageSuccess,
 } from './templateListModel.js';
@@ -573,8 +573,14 @@ export default function KakaoTemplateManager({
     return keys;
   }, [displayGroups, readOnlySections]);
 
-  const paged = paginateRows(rowKeys, pageNo, 20);
+  const activeKey = selectedId ? `ata-${selectedId}` : (selectedBmsId ? `bms-${selectedBmsId}` : (openRoId ? `ro-${openRoId}` : ''));
+  const paged = kakaoTemplatePage(rowKeys, pageNo, activeKey);
   const pageSet = new Set(paged.rows);
+
+  // 상세에서 목록으로 돌아올 때도 마지막으로 보던 쪽을 유지한다.
+  useEffect(() => {
+    if (activeKey && paged.page !== pageNo) setPageNo(paged.page);
+  }, [activeKey, paged.page, pageNo]);
 
   const pickFilter = (id) => {
     userClearedRef.current = false;
@@ -598,8 +604,10 @@ export default function KakaoTemplateManager({
     setPageNo(1);
   };
   const goPage = (next) => {
+    if (next === paged.page) return;
     userClearedRef.current = false;
     setPageNo(next);
+    if (selectedId) onRoute({ tpl: '', mode: '' });
     setSelectedBmsId(null);
     setOpenRoId('');
   };
@@ -615,50 +623,32 @@ export default function KakaoTemplateManager({
     setOpenRoId('');
   };
 
-  // "같은 문구로 조건 추가" 저장 직후 새 항목이 목록에 들어오면 해당 쪽으로 이동하고 바로 선택한다
-  useEffect(() => {
-    const pending = pendingCreatedRef.current;
-    if (!pending || !pending.id) return;
-    const isManaged = managedKakaoEntries.some((entry) => entry.id === pending.id);
-    const rowKey = isManaged ? `bms-${pending.id}` : (pending.ata ? `ata-${pending.ata}` : '');
-    if (!rowKey || !rowKeys.includes(rowKey)) return;
-    const idx = rowKeys.indexOf(rowKey);
-    if (idx >= 0) {
-      const targetPage = Math.floor(idx / 20) + 1;
-      if (targetPage !== pageNo) setPageNo(targetPage);
-    }
-    setOpenRoId('');
-    if (isManaged) {
-      if (selectedId) onRoute({ tpl: '', mode: '' });
-      setSelectedBmsId(pending.id);
-      ensureBmsDetail(pending.id, true);
-    } else if (pending.ata && selectedId !== pending.ata) {
-      setSelectedBmsId(null);
-      onRoute({ tpl: pending.ata, mode: '' });
-    }
-    pendingCreatedRef.current = null;
-  }, [managedKakaoEntries, rowKeys, pageNo, selectedId, onRoute]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // URL tpl 또는 선택된 BMS 항목이 다른 쪽에 있으면 해당 쪽으로 자동 이동
-  useEffect(() => {
-    const key = selectedId ? `ata-${selectedId}` : (selectedBmsId ? `bms-${selectedBmsId}` : '');
-    if (!key) return;
-    const idx = rowKeys.indexOf(key);
-    if (idx >= 0) {
-      const targetPage = Math.floor(idx / 20) + 1;
-      if (targetPage !== pageNo) setPageNo(targetPage);
-    }
-  }, [selectedId, selectedBmsId, rowKeys]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const selected = selectedId ? items.find((item) => item.id === selectedId) || null : null;
   const selectedBms = !selectedId && selectedBmsId ? kakaoMineById.get(selectedBmsId) || null : null;
   const formOpen = mode === 'new' || (mode === 'edit' && selected);
 
-  // 데스크톱 첫 진입·쪽 이동 시 현재 쪽 최상단 항목 자동 선택
+  // 저장한 조건이나 URL로 선택한 문구가 데스크톱 첫 행 자동 선택보다 우선한다.
   useEffect(() => {
-    if (!active || !tplState.loaded || !data || mode === 'new' || mode === 'edit' || userClearedRef.current || pendingCreatedRef.current) return;
+    const pending = pendingCreatedRef.current;
+    if (pending?.id) {
+      const isManaged = managedKakaoEntries.some((entry) => entry.id === pending.id);
+      const rowKey = isManaged ? `bms-${pending.id}` : (pending.ata ? `ata-${pending.ata}` : '');
+      if (!rowKey || !rowKeys.includes(rowKey)) return;
+      setOpenRoId('');
+      if (isManaged) {
+        if (selectedId) onRoute({ tpl: '', mode: '' });
+        setSelectedBmsId(pending.id);
+        ensureBmsDetail(pending.id, true);
+      } else if (selectedId !== pending.ata) {
+        setSelectedBmsId(null);
+        onRoute({ tpl: pending.ata, mode: '' });
+      }
+      pendingCreatedRef.current = null;
+      return;
+    }
+    if (!active || !tplState.loaded || !data || mode === 'new' || mode === 'edit' || userClearedRef.current) return;
     if (!isDesktopViewport()) return;
-    const activeKey = selectedId ? `ata-${selectedId}` : (selectedBmsId ? `bms-${selectedBmsId}` : (openRoId ? `ro-${openRoId}` : ''));
+    if (selectedId && !selected) return;
     if (activeKey && pageSet.has(activeKey)) return;
     const firstKey = paged.rows[0] || '';
     if (!firstKey) {
@@ -683,7 +673,7 @@ export default function KakaoTemplateManager({
       setSelectedBmsId(null);
       if (openRoId !== id) setOpenRoId(id);
     }
-  }, [active, tplState.loaded, data, mode, selectedId, selectedBmsId, openRoId, paged.rows, onRoute]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [active, tplState.loaded, data, mode, selectedId, selected, selectedBmsId, openRoId, activeKey, paged.rows, rowKeys, managedKakaoEntries, onRoute]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ----- 자동 발송(브랜드메시지 · 알림톡 연결 문구) 모달 열기/저장/삭제 -----
   const loadSingleInit = (id) => fetchSmsConsole('text_template', { id }).then((res) => formInitialFromItem(res?.item));

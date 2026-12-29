@@ -1,11 +1,18 @@
 // 알림톡 템플릿 목록 화면 계산(순수 함수). 화면(KakaoTemplateManager)과 시험이 같이 쓴다.
 import { TEMPLATE_STATUS } from '../../../shared/smsConsole.js';
-import { itemLight } from './smsTemplateListModel.js';
+import { itemLight, paginateRows } from './smsTemplateListModel.js';
 import {
   CATALOG_KINDS, EXTERNAL_TEMPLATES, KAKAO_CHANNELS, KAKAO_TEMPLATE_AUDIENCE, UNCLASSIFIED, groupByAudience, splitByAudience, templateMeta, unclassifiedName,
 } from '../../../shared/smsTemplateKinds.js';
 
 export const STATUS_ORDER = ['APPROVED', 'INSPECTING', 'PENDING', 'REJECTED'];
+
+// 연결 문구·발송 이력이 도착하며 순서가 바뀌어도 선택한 템플릿과 같은 쪽을 그린다.
+export function kakaoTemplatePage(rowKeys, page, selectedKey) {
+  const size = 20;
+  const index = selectedKey ? rowKeys.indexOf(selectedKey) : -1;
+  return paginateRows(rowKeys, index < 0 ? page : Math.floor(index / size) + 1, size);
+}
 
 export function statusInfo(status) {
   return TEMPLATE_STATUS[status] || { label: '알 수 없음', tone: 'muted' };
