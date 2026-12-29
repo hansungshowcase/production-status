@@ -436,6 +436,7 @@ test('ataLightState: 정책상 중지된 출고완료안내·꺼진 DB 자동발
     { cardExtras: { off: false, count7: 6 }, usage: { partial: false, by_template: { KA01TP_EXT: { count: 6 } } }, sent: [] },
   );
   assert.equal(activeExt.tone, 'on');
+  assert.equal(activeExt.label, '최근 발송 기록');
   assert.equal(activeExt.active, true);
 
   const idleExt = ataLightState(

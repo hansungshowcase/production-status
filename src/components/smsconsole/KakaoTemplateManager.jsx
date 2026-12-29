@@ -1500,7 +1500,7 @@ export default function KakaoTemplateManager({
                     <div className="stl-cond-grid">
                       <div className="stl-cond-tile stl-cond-tile--when">
                         <span className="stl-cond-label">언제 보낼까</span>
-                        <strong className="stl-cond-val">{selectedExt.trigger || '연동 조건에 따라 발송'}</strong>
+                        <strong className="stl-cond-val">{selectedExt.trigger || '외부 발송 조건 미확인'}</strong>
                       </div>
                       <div className="stl-cond-tile">
                         <span className="stl-cond-label">누구에게</span>
@@ -1535,7 +1535,7 @@ export default function KakaoTemplateManager({
                     ) : selected.status === 'INSPECTING' ? (
                       <p className="ktm-linked-empty">카카오 검수가 진행 중입니다. 승인이 완료되면 자동 발송을 연결할 수 있습니다.</p>
                     ) : (
-                      <p className="ktm-linked-empty">아직 자동 발송이 연결되지 않았습니다. 위 <strong>+ 자동 발송 설정</strong> 버튼을 누르면 바로 설정할 수 있습니다.</p>
+                      <p className="ktm-linked-empty">이 프로그램에 연결된 자동 발송 조건이 없습니다. 외부 연동 여부를 확인한 뒤 <strong>+ 자동 발송 설정</strong>에서 추가할 수 있습니다.</p>
                     )}
                     <div className="stl-cond-kpis stl-cond-kpis--compact" aria-label="최근 발송 현황">
                       <div className="stl-kpi">
@@ -1761,7 +1761,7 @@ export default function KakaoTemplateManager({
               </>
             ) : null}
           </div>
-          {targetEntry ? <span className="ktm-card-target">대상: {autoTargetText(targetEntry)}</span> : null}
+          {targetEntry ? <span className="ktm-card-target" title={autoTargetText(targetEntry)}>대상: {autoTargetText(targetEntry)}</span> : null}
           <div className="stl-item-badges">
             <span className={`stl-last-sent ${ataLastLabel ? 'stl-last-sent--recent' : 'stl-last-sent--none'}`}>
               {ataLastLabel ? `최근 발송 ${ataLastLabel}${cardSent7d > 0 ? ` · 7일 ${cardSent7d}건` : ''}` : '최근 발송 없음'}

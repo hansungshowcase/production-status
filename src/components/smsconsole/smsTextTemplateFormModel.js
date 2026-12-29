@@ -188,8 +188,8 @@ export const AUTO_KIND_MEMBER_JOINED = 'member_joined';
 export const AUTO_KIND_LEAD_PLUS = 'lead_plus_days';
 // 가입·문의 후 대상(접수 표 source): ''(가입·문의 모두) · 'cafe24'(회원가입) · 'airtable'(견적 문의)
 export const LEAD_SOURCES = ['', 'cafe24', 'airtable'];
-export const LEAD_SOURCE_OPTION_LABEL = { '': '가입·문의 모두', cafe24: '회원가입만', airtable: '견적 문의만' };
-export const LEAD_SOURCE_FLOW_LABEL = { '': '가입·문의', cafe24: '회원가입', airtable: '견적 문의' };
+export const LEAD_SOURCE_OPTION_LABEL = { '': '가입·문의 모두', cafe24: '카페24 회원가입만', airtable: '에어테이블 견적 문의만' };
+export const LEAD_SOURCE_FLOW_LABEL = { '': '가입·문의', cafe24: '카페24 회원가입', airtable: '에어테이블 등록' };
 export const AUTO_KINDS = [AUTO_KIND, AUTO_KIND_ORDER, AUTO_KIND_PROCESS_PLUS, AUTO_KIND_PROCESS_COMPLETED_PLUS, ...DATE_KINDS, ...IMMEDIATE_KINDS, AUTO_KIND_MEMBER_JOINED, AUTO_KIND_LEAD_PLUS];
 export const AUDIENCE_STAFF = 'staff';
 export const AUDIENCE_SALES = 'sales';
@@ -541,13 +541,31 @@ export function bootStages(initial, siblings, startNew) {
 // 단계 줄을 그릴지: siblings 가 왔거나 자동 발송 조건을 고른 상태
 export const hasStageRow = (kind, hasSiblings) => Boolean(hasSiblings) || AUTO_KINDS.includes(kind);
 
-// 광고 문자(알림톡 아님) 출고 완료 후 줄 끝에 붙는 일괄 발송 글(알림톡 상세 줄과 같은 표현)
+// 실제 일괄 발송도 실행일에서 출고 후 대기 일수를 뺀 날짜까지만 조회한다.
+export function catchupShipRange(entry) {
+  const days = Number(entry.autoDays) || 0;
+  return `${entry.autoCatchupFrom || '처음'} ~ ${days > 0 ? `발송일 ${days}일 전` : '발송 당일'}`;
+}
+
+function catchupLine(entry) {
+  return `일괄 ${entry.autoCatchupAt.replace('T', ' ')} · 출고일 ${catchupShipRange(entry)}${entry.autoCatchupDone ? ' (완료)' : ''}`;
+}
+
 function adCatchupText(entry) {
   return entry.autoKind === AUTO_KIND && (!entry.autoAtaTemplate || entry.autoAtaTemplate === BMS_TEMPLATE_ID) && entry.autoCatchupAt
-    ? `일괄 ${entry.autoCatchupAt.replace('T', ' ')} · 출고일 ${entry.autoCatchupFrom || '처음'}~오늘${entry.autoCatchupDone ? ' (완료)' : ''}` : '';
+    ? catchupLine(entry) : '';
 }
 
 const adminCopyLine = (entry) => (entry?.autoCopyTo ? `관리자 알림 ${String(entry.autoCopyTo).replace(/\D/g, '').slice(-4)}` : '');
+
+// 목록·상세 카드와 발송 개요에서 같은 등록 시점을 표시한다.
+export function leadWhenText(entry, { card = false } = {}) {
+  const days = Number(entry.autoDays) || 0;
+  const flow = LEAD_SOURCE_FLOW_LABEL[entry.autoLeadSource] || '가입·문의';
+  if (entry.autoLeadSource === 'airtable' || entry.autoLeadSource === 'cafe24') return days > 0 ? `${flow} ${days}일 뒤` : `${flow} 시`;
+  if (card) return days > 0 ? `${flow} ${days}일 뒤` : `${flow} 즉시 (당일)`;
+  return days > 0 ? `${flow} 후 ${days}일 뒤` : `${flow} 당일`;
+}
 
 // 발송 조건 한 줄
 export const autoConditionLine = (entry) => (isImmediateKind(entry?.autoKind) ? joinDot(
@@ -565,13 +583,15 @@ export const autoConditionLine = (entry) => (isImmediateKind(entry?.autoKind) ? 
   adminCopyLine(entry),
 ) : entry?.autoKind === AUTO_KIND_MEMBER_JOINED ? joinDot(AUTO_LABEL[entry.autoKind], '고객', viaLabel(entry), adminCopyLine(entry)
 ) : entry?.autoKind === AUTO_KIND_LEAD_PLUS ? joinDot(
-  Number(entry.autoDays) > 0 ? `${LEAD_SOURCE_FLOW_LABEL[entry.autoLeadSource || '']} 후 ${Number(entry.autoDays)}일 뒤` : `${LEAD_SOURCE_FLOW_LABEL[entry.autoLeadSource || '']} 당일`,
+  leadWhenText(entry),
   Number(entry.autoDays) > 0 ? (sendTimeLabel(entry.autoSendTime) || '오전 9시 30분') : '',
   '고객',
   viaLabel(entry),
   adminCopyLine(entry),
 ) : AUTO_KINDS.includes(entry?.autoKind) ? joinDot(
-  `${AUTO_LABEL[entry.autoKind]}${isProcessPlusKind(entry.autoKind) && entry.autoStep ? `(${entry.autoStep})` : ''} ${entry.autoDays}일 뒤`,
+  entry.autoKind === AUTO_KIND_ORDER && Number(entry.autoDays) === 0
+    ? '주문 등록 당일'
+    : `${AUTO_LABEL[entry.autoKind]}${isProcessPlusKind(entry.autoKind) && entry.autoStep ? `(${entry.autoStep})` : ''} ${entry.autoDays}일 뒤`,
   sendTimeLabel(entry.autoSendTime) || '오전 10시',
   '고객',
   viaLabel(entry),
@@ -589,7 +609,7 @@ export function autoTargetText(entry) {
   const regionText = entry?.autoRegion === 'seoul_gyeonggi' ? '배송 주소 서울·경기만' : '';
   if (kind === AUTO_KIND) return joinDot('주문 상태 출고완료', `출고일+${days}일=오늘(3일 지난 건까지)`, regionText, '수신거부·중복번호 제외', times);
   if (isProcessPlusKind(kind)) return joinDot(`${entry.autoStep || '고른'} 공정 ${kind === AUTO_KIND_PROCESS_COMPLETED_PLUS ? '완료일' : '시작일'}+${days}일=오늘(3일 지난 건까지)`, '취소 주문 제외', regionText, '수신거부·중복번호 제외', times);
-  if (kind === AUTO_KIND_ORDER && days === 0) return joinDot(`주문 등록 당일 ${entry?.autoSendTime || 'HH:MM'}`, '취소 주문 제외', regionText, '수신거부·중복번호 제외', times);
+  if (kind === AUTO_KIND_ORDER && days === 0) return joinDot(`주문 등록 당일 ${entry.autoSendTime || '10:00'}`, '미발송 건은 주문일 3일 뒤까지 확인', '취소 주문 제외', regionText, '수신거부·중복번호 제외', times);
   if (kind === AUTO_KIND_ORDER) return joinDot(`주문일+${days}일=오늘(3일 지난 건까지)`, '취소 주문 제외', regionText, '수신거부·중복번호 제외', times);
   if (isDateKind(kind)) {
     const label = kind === AUTO_KIND_SHIP_OR_DUE ? '출고예정일(없으면 납기일)' : (kind === AUTO_KIND_SHIP_PLAN ? '출고예정일' : '납기일');
@@ -598,10 +618,10 @@ export function autoTargetText(entry) {
       return joinDot(
         '주문 상태 제작 중',
         entry.autoSales ? `${entry.autoSales} 담당` : '',
-        `${label} ${-(Number(entry.autoOffset) || 0)}일 전${entry.autoSendTime ? ` ${entry.autoSendTime}` : ''}(${off ? `${off} 쉼, ` : ''}놓친 건 ${label} 전까지 1회)`,
+        `${label} ${-(Number(entry.autoOffset) || 0)}일 전${entry.autoSendTime ? ` ${entry.autoSendTime}` : ''}(${off ? `${off} 쉼, ` : ''}놓친 건 ${label} 당일까지 1회)`,
         entry.autoWeekdays ? '평일만(토·일 안 보냄)' : '',
         entry.autoUnlessStep ? `${entry.autoUnlessStep} 공정 ${entry.autoUnlessMode === 'started' ? '미착수' : '미완료'}인 주문만` : '',
-        '번호·주문당 1번',
+        '같은 주문·번호는 기준일별 1회',
       );
     }
     return joinDot(
@@ -609,14 +629,18 @@ export function autoTargetText(entry) {
       `${label} ${offsetText(entry.autoOffset, entry.autoDaily)}=오늘`,
       entry.autoWeekdays ? '평일만(토·일 안 보냄)' : '',
       entry.autoUnlessStep ? `${entry.autoUnlessStep} 공정 ${entry.autoUnlessMode === 'started' ? '미착수' : '미완료'}인 주문만` : '',
-      entry.autoDaily ? '번호·주문당 하루 1번' : '번호·주문당 1번',
+      entry.autoDaily ? '번호·주문당 하루 1번' : '같은 주문·번호는 기준일별 1회',
     );
   }
   if (kind === AUTO_KIND_LEAD_PLUS) {
-    const flow = LEAD_SOURCE_FLOW_LABEL[entry.autoLeadSource || ''];
-    return days > 0
-      ? joinDot(`카페24 ${flow} 접수일+${days}일=오늘`, '번호가 남아 있는 접수만', '번호당 1번')
-      : joinDot(`카페24 ${flow} 접수 즉시(켠 뒤 24시간 안 접수)`, '번호당 1번');
+    const source = entry.autoLeadSource;
+    const target = source === 'airtable' ? '견적 문의' : source === 'cafe24' ? '회원가입' : '카페24 회원가입 또는 에어테이블 견적 문의';
+    return joinDot(
+      leadWhenText(entry),
+      days > 0 ? `휴대폰 번호가 있는 ${target} 건` : `자동 발송을 켠 이후의 ${target} 중 최근 24시간 이내 등록 건`,
+      days > 0 ? '미발송 건은 예정일 5일 뒤까지 확인' : '',
+      '같은 번호는 등록일별 1회',
+    );
   }
   if (kind === AUTO_KIND_MEMBER_JOINED) return '카페24 회원가입 즉시(켠 뒤 24시간 안 가입) · 번호당 1번';
   if (kind === AUTO_KIND_ORDER_CREATED) return `주문 등록 즉시(켠 뒤 24시간 안 등록) · 취소 주문 제외${entry?.autoRegion === 'seoul_gyeonggi' ? ' · 배송 주소 서울·경기만' : ''} · 번호·주문당 1번`;
@@ -652,8 +676,8 @@ export function ataLinkLine(entry, status) {
   const when = parts.shift() || '';
   const timeText = parts.length ? parts.join(' · ') : '';
   const effective = autoEffective(status);
-  const catchup = entry.autoKind === AUTO_KIND && entry.autoCatchupAt
-    ? `일괄 ${entry.autoCatchupAt.replace('T', ' ')} · 출고일 ${entry.autoCatchupFrom || '처음'}~오늘${entry.autoCatchupDone ? ' (완료)' : ''}` : '';
+  const catchup = entry.autoKind === AUTO_KIND && entry.autoCatchupAt && entry.autoAtaTemplate && entry.autoAtaTemplate !== BMS_TEMPLATE_ID
+    ? catchupLine(entry) : '';
   return joinDot(when, timeText, '1회', effective.text, catchup, status ? `최근 7일 ${Number(status.sent_7d) || 0}건` : '', catchupPausedText(status));
 }
 
@@ -818,6 +842,7 @@ export function formInitialFromItem(item) {
     ataTemplate: String(item?.auto_ata_template || ''),
     bmsButtons: Array.isArray(item?.auto_bms_buttons) ? item.auto_bms_buttons.map((b) => normalizeBmsButton(b, { trimLinkPc: true })) : [],
     leadSource: LEAD_SOURCES.includes(item?.auto_lead_source) ? item.auto_lead_source : '',
+    catchupDone: Boolean(item?.auto_catchup_done),
     catchupOn: Boolean(item?.auto_catchup_at), catchupFrom: String(item?.auto_catchup_from || ''), catchupAt: String(item?.auto_catchup_at || ''), catchupDaily: Number(item?.auto_catchup_daily) > 0 ? String(Number(item.auto_catchup_daily)) : '',
     sendFrom: String(item?.auto_send_from || '').slice(0, 10),
     repeat: String(Number(item?.auto_repeat) || AUTO_DEFAULT_REPEAT),

@@ -1,6 +1,7 @@
 import { customerNotifyChannel } from './notify.js';
 import { ALERT_ROUTES, canonicalAlertRecipientName } from './alertRoutes.js';
-import { INTERNAL_ALERT_CONTACTS } from './internalProductionAlerts.js';
+import { DESIGN_DUE_NEW_ORDERS_FROM, INTERNAL_ALERT_CONTACTS } from './internalProductionAlerts.js';
+import { CHECKPOINT_DAYS_RED } from './risk.js';
 import { buildNotificationExample } from './notificationExamples.js';
 import { parseAutoChain } from './smsTextTemplates.js';
 import { OVERDUE_REMINDER_DEFINITIONS } from './overdueReminders.js';
@@ -120,7 +121,7 @@ function monitorConfiguration(env) {
   if (!configured(env.CRON_SECRET)) {
     return configuration('incomplete', '5분 주기 실행 인증 설정이 없습니다.', 'LMS');
   }
-  return configuration('ready', '평일 5분 주기 감시와 관리자 LMS 발송 조건이 충족되었습니다.', 'LMS');
+  return configuration('ready', '매일 5분 주기 감시와 관리자 LMS 발송 조건이 충족되었습니다.', 'LMS');
 }
 
 function policy(status) {
@@ -236,28 +237,28 @@ export function buildNotificationCatalog(env = process.env, now = new Date()) {
     }, env),
     internalRule({
       id: 'internal_design_due', name: '도면 작업 납기 알림', milestone: 'internal_design_due',
-      trigger: '생산중 · 납기 0~9일 · 도면설계 미완료 · 11/12 이후 신규 주문', target: contactTarget(INTERNAL_ALERT_CONTACTS.design),
+      trigger: `생산중 · 출고예정일(없으면 납기일) 0~9일 전 · 도면설계 미완료 · ${DESIGN_DUE_NEW_ORDERS_FROM} 이후 등록 주문`, target: contactTarget(INTERNAL_ALERT_CONTACTS.design),
       timing: '월~금 08:40 KST', scheduled: true,
     }, env),
     internalRule({
       id: 'internal_laser_due', name: '레이저 작업 납기 알림', milestone: 'internal_laser_due',
-      trigger: '생산중 · 납기 0~8일 · 레이저작업 미완료', target: contactTarget(INTERNAL_ALERT_CONTACTS.laser),
+      trigger: '생산중 · 출고예정일(없으면 납기일) 0~8일 전 · 레이저작업 미완료', target: contactTarget(INTERNAL_ALERT_CONTACTS.laser),
       timing: '월~금 08:40 KST', scheduled: true,
     }, env),
     internalRule({
       id: 'internal_welding_due', name: '용접 착수 납기 알림', milestone: 'internal_welding_due',
-      trigger: '생산중 · 납기 0~6일 · 용접작업 미착수', target: contactTarget(INTERNAL_ALERT_CONTACTS.welding),
+      trigger: '생산중 · 출고예정일(없으면 납기일) 0~6일 전 · 용접작업 미착수', target: contactTarget(INTERNAL_ALERT_CONTACTS.welding),
       timing: '월~금 08:40 KST', scheduled: true,
     }, env),
     internalRule({
       id: 'internal_assembly_due', name: '조립 작업 납기 알림', milestone: 'internal_assembly_due',
-      trigger: '생산중 · 납기 0~4일 · 조립작업 미완료', target: contactTarget(INTERNAL_ALERT_CONTACTS.assembly),
+      trigger: '생산중 · 출고예정일(없으면 납기일) 0~4일 전 · 조립작업 미완료', target: contactTarget(INTERNAL_ALERT_CONTACTS.assembly),
       timing: '월~금 08:40 KST', scheduled: true,
     }, env),
     {
       ...internalRule({
         id: 'chonbe_alert', name: '분체 미착수 영업 알림', milestone: 'chonbe_alert',
-        trigger: '생산중 · 출고 0~5일 · 분체작업 미착수',
+        trigger: `생산중 · 출고예정일(없으면 납기일) 0~${CHECKPOINT_DAYS_RED}일 전 · 분체작업 미착수`,
         target: `${sales.label}${sales.fallbackConfigured ? ` · 미매핑 담당자는 대체 수신번호 (${sales.fallbackMaskedPhone})` : ' · 미매핑 담당자는 제외'}`,
         timing: '월~금 08:40 KST', scheduled: true,
       }, env),
@@ -270,7 +271,7 @@ export function buildNotificationCatalog(env = process.env, now = new Date()) {
       milestones: ['sms_delivery_block_admin_alert', 'sms_delivery_final_failure_admin_alert'],
       trigger: '직원 알림의 수신거부·차단 또는 최종 전달 실패가 확인될 때',
       target: `관리자 지정 번호 (${maskPhone(DELIVERY_ALERT_ADMIN_PHONE)})`,
-      timing: '월~금 5분 주기',
+      timing: '매일 5분 주기',
       policy: policy('active'),
       configuration: monitorConfiguration(env),
     },
@@ -436,6 +437,7 @@ export async function loadConsoleAutoItems(db, now, checkedAt) {
     } catch { /* 발송 수를 못 읽어도 문구 목록은 보여 준다 */ }
     const nowMs = new Date(now).getTime();
     return templates.map((row) => {
+      const chain = parseAutoChain(row.auto_chain);
       const entry = {
         autoKind: row.auto_kind,
         autoDays: Number(row.auto_days) || 0,
@@ -446,8 +448,9 @@ export async function loadConsoleAutoItems(db, now, checkedAt) {
         autoInterval: Number(row.auto_interval) || 0,
         autoOffset: Number(row.auto_offset) || 0,
         autoDaily: row.auto_daily === 'until' || row.auto_daily === 'ongoing' || row.auto_daily === 'once' ? row.auto_daily : '',
-        autoSales: String(parseAutoChain(row.auto_chain)?.sales || ''),
-        autoDaysOff: parseAutoChain(row.auto_chain)?.days_off || [],
+        autoSales: String(chain?.sales || ''),
+        autoDaysOff: chain?.days_off || [],
+        autoRegion: chain?.region || '',
         autoWeekdays: Boolean(row.auto_weekdays),
         autoUnlessMode: row.auto_unless_mode === 'started' ? 'started' : 'completed',
         autoUnlessStep: String(row.auto_unless_step || ''),

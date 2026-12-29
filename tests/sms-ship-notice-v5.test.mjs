@@ -214,10 +214,10 @@ test('parseAutoChain: sales·days_off 를 읽고, 예전 모양({ subject, from,
 
 test('화면 문구: once·sales·days_off 가 대상 줄에 나오고, 폼은 저장된 once 를 편집해도 잃지 않는다', () => {
   const text = autoTargetText({ autoKind: 'due_date', autoOffset: -5, autoDaily: 'once', autoSales: '이준형', autoDaysOff: ['sun'], autoSendTime: '10:00' });
-  assert.equal(text, '주문 상태 제작 중 · 이준형 담당 · 납기일 5일 전 10:00(일요일 쉼, 놓친 건 납기일 전까지 1회) · 번호·주문당 1번');
+  assert.equal(text, '주문 상태 제작 중 · 이준형 담당 · 납기일 5일 전 10:00(일요일 쉼, 놓친 건 납기일 당일까지 1회) · 같은 주문·번호는 기준일별 1회');
   // 종전 문구(until/ongoing/빈 값)의 표시 줄은 그대로
   assert.equal(autoTargetText({ autoKind: 'due_date', autoOffset: -3, autoDaily: 'until' }), '주문 상태 제작 중 · 납기일 3일 전부터 당일까지 매일=오늘 · 번호·주문당 하루 1번');
-  assert.equal(autoTargetText({ autoKind: 'due_date', autoOffset: -3, autoDaily: '' }), '주문 상태 제작 중 · 납기일 3일 전=오늘 · 번호·주문당 1번');
+  assert.equal(autoTargetText({ autoKind: 'due_date', autoOffset: -3, autoDaily: '' }), '주문 상태 제작 중 · 납기일 3일 전=오늘 · 같은 주문·번호는 기준일별 1회');
   assert.equal(offsetParts(-5, 'once').daily, 'once');
   assert.equal(dirDaily('before', 'once'), 'once');
   assert.equal(dirDaily('before', true), 'until'); assert.equal(dirDaily('after', true), 'ongoing'); assert.equal(dirDaily('before', false), '');

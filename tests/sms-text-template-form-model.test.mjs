@@ -161,7 +161,7 @@ test('브랜드메시지 문구도 일괄 발송 표기가 나오고, 멈춤 문
   const { BMS_TEMPLATE_ID, catchupPausedText } = await import('../src/components/smsconsole/smsTextTemplateFormModel.js');
   const base = { autoKind: 'ship_plus_days', autoDays: 2, autoCatchupAt: '2026-11-18T13:00', autoCatchupFrom: '2026-11-01' };
   const sms = autoConditionLine(base);
-  assert.match(sms, /일괄 2026-11-18 13:00 · 출고일 2026-11-01~오늘/);
+  assert.match(sms, /일괄 2026-11-18 13:00 · 출고일 2026-11-01 ~ 발송일 2일 전/);
   const bms = autoConditionLine({ ...base, autoAtaTemplate: BMS_TEMPLATE_ID });
   assert.match(bms, /일괄 2026-11-18 13:00/);
   assert.equal(autoConditionLine({ ...base, autoAtaTemplate: 'OTHER_ATA' }).includes('일괄'), false);

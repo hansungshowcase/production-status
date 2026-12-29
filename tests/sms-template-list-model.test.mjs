@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CONDITION_GROUPS, buildConditionSummary, buildSmsItems, channelCostOf, compactLightLabel, conditionGroup, defaultSmsFilter, filterSmsItems, flowStepText, formatLastSentLabel, groupFlows, isAtaEntry, isAttentionTone, isMigratedExternal, kakaoDisplayCategory, matchesSmsQuery, paginateRows, smsBadges, smsDisplayCategory, smsPills, sortByNameNumeric, sortSmsItems, splitMessageVars,
+  CONDITION_GROUPS, buildConditionSummary, buildSmsItems, channelCostOf, compactLightLabel, conditionGroup, defaultSmsFilter, filterSmsItems, flowStepText, formatLastSentLabel, groupFlows, isAtaEntry, isAttentionTone, isMigratedExternal, itemLight, kakaoDisplayCategory, matchesSmsQuery, paginateRows, smsBadges, smsDisplayCategory, smsPills, sortByNameNumeric, sortSmsItems, splitMessageVars,
 } from '../src/components/smsconsole/smsTemplateListModel.js';
+import { autoConditionParts, autoTargetText, myTextSection } from '../src/components/smsconsole/smsTextTemplateFormModel.js';
 
 const mk = (id, total, extra = {}) => ({
   id, name: `문구 ${id}`, trigger: '상황', policy: { status: 'active', label: '정책 사용' },
@@ -130,10 +131,10 @@ test('조건 거르기 분류: 내 문구는 autoKind, 항목은 조건 글·이
   assert.equal(CONDITION_GROUPS.at(-1), '조건 없음');
 });
 
-test('흐름 묶기: 대상이 다른 가입·문의 문구는 다른 흐름 — 회원가입 후·견적 문의 후, 대상이 없으면 예전 이름', () => {
+test('흐름 묶기: 회원가입과 에어테이블 등록을 구분하고 대상이 없으면 예전 이름을 쓴다', () => {
   const mkLead = (id, source) => ({ id, name: id, autoKind: 'lead_plus_days', autoDays: 0, autoAudience: 'customer', autoLeadSource: source });
   const flows = groupFlows([mkLead('a', 'cafe24'), mkLead('b', 'airtable'), mkLead('c', '')]);
-  assert.deepEqual(flows.map((f) => f.label), ['회원가입 후', '견적 문의 후', '가입·문의 후']);
+  assert.deepEqual(flows.map((f) => f.label), ['카페24 회원가입 후', '에어테이블 등록 후', '가입·문의 후']);
   assert.equal(new Set(flows.map((f) => f.key)).size, 3);
 });
 
@@ -245,7 +246,7 @@ test('buildConditionSummary: 내 자동 문구(출고 후·주문 당일·공정
   assert.equal(shipSummary.howMain, '번호당 최대 3번 (30일 간격)');
   assert.match(shipSummary.howSub, /사진 문자 · 건당 110원/);
   assert.match(shipSummary.catchup, /2026-11-20 14:00/);
-  assert.match(shipSummary.catchup, /2026-10-01 ~ 오늘/);
+  assert.match(shipSummary.catchup, /2026-10-01 ~ 발송일 20일 전/);
   assert.ok(!shipSummary.tags.includes('출고완료 주문 대상'));
   assert.ok(!shipSummary.tags.includes('발송 놓친 건 3일 내 보충'));
   assert.ok(shipSummary.tags.includes('2026-11-01 이후부터 적용'));
@@ -261,7 +262,8 @@ test('buildConditionSummary: 내 자동 문구(출고 후·주문 당일·공정
     autoRepeat: 1,
   }, { isMine: true });
   assert.equal(sameDayOrder.whenMain, '주문 등록 당일');
-  assert.equal(sameDayOrder.whenSub, '오후 6:00 발송');
+  assert.equal(sameDayOrder.whenSub, '오후 6:00 발송 · 미발송 건은 주문일 3일 뒤까지 확인');
+  assert.equal(autoConditionParts({ autoKind: 'order_plus_days', autoDays: 0 }).when, '주문 등록 당일');
   assert.equal(sameDayOrder.whoMain, '주문 고객');
   assert.equal(sameDayOrder.howMain, '번호당 1번만');
   assert.ok(!sameDayOrder.tags.includes('취소 주문 제외'));
@@ -313,7 +315,69 @@ test('buildConditionSummary: 내 자동 문구(출고 후·주문 당일·공정
   }, { isMine: true });
   assert.ok(scheduleDueCustomer.tags.includes('이준형 담당 주문만'));
   assert.ok(scheduleDueCustomer.tags.includes('휴무 요일 제외: 일요일'));
+  assert.match(scheduleDueCustomer.whenSub, /납기일 당일까지 1회/);
+  assert.equal(scheduleDueCustomer.howMain, '같은 주문·번호는 기준일별 1회');
   assert.equal(scheduleDueCustomer.howSub, '알림톡 · 건당 13원');
+});
+
+test('알림톡 발송 조건: 에어테이블 등록 시와 등록 후 일수·발송 시각', () => {
+  const entryFor = (source, days) => myTextSection([{
+    id: 1, name: '안내', body: '안녕하세요', auto_kind: 'lead_plus_days',
+    auto_days: days, auto_lead_source: source, auto_ata_template: 'KA01', auto_send_time: '14:30',
+  }]).items[0];
+
+  for (const [days, when] of [[0, '에어테이블 등록 시'], [3, '에어테이블 등록 3일 뒤']]) {
+    const entry = entryFor('airtable', days);
+    const summary = buildConditionSummary(entry);
+    const parts = autoConditionParts(entry);
+    assert.equal(summary.whenMain, when);
+    assert.equal(parts.when, when);
+    assert.match(autoTargetText(entry), /에어테이블/);
+    assert.doesNotMatch(autoTargetText(entry), /카페24/);
+    assert.equal(conditionGroup(entry), '가입·문의');
+    assert.equal(conditionGroup({ trigger: parts.when }), '가입·문의');
+    assert.equal(matchesSmsQuery(entry, '견적 문의'), true);
+    assert.equal(matchesSmsQuery(entry, '에어테이블 등록'), true);
+    assert.equal(summary.whoMain, '견적 문의 고객');
+    assert.equal(parts.via, '알림톡');
+    if (days > 0) {
+      assert.equal(summary.whenSub, '오후 2:30 발송');
+      assert.ok(parts.extras.includes('오후 2:30'));
+    } else {
+      assert.equal(summary.whenSub, '2분마다 새 문의 확인');
+      for (const autoAtaTemplate of ['', 'BMS_FREE']) {
+        assert.doesNotMatch(buildConditionSummary({ ...entry, autoAtaTemplate }).whenSub, /2분/);
+      }
+    }
+  }
+
+  const member = entryFor('cafe24', 3);
+  assert.equal(buildConditionSummary(member).whenMain, '카페24 회원가입 3일 뒤');
+  assert.equal(autoConditionParts(member).when, '카페24 회원가입 3일 뒤');
+  assert.doesNotMatch(autoTargetText(member), /에어테이블/);
+  assert.equal(conditionGroup(member), '가입·문의');
+  assert.equal(autoConditionParts(entryFor('', 0)).when, '가입·문의 당일');
+  assert.match(autoTargetText(entryFor('', 3)), /카페24 회원가입 또는 에어테이블 견적 문의/);
+});
+
+test('기본 알림은 발송 시각과 주문별 수신자 기준을 표시한다', () => {
+  const [item] = buildSmsItems({ groups: [{ id: 'internal', items: [mk('internal_overdue_equipment', 1, {
+    trigger: '생산중 · 납기일 경과 · 설비작업 미완료', timing: '매일 08:40 KST',
+    target: '영업담당자 · 해당 주문 실제 조립 착수자 · 고정 수신자 (010****1234)',
+  })] }] });
+  const card = buildConditionSummary(item, { recipients: [] });
+  assert.match(card.whenSub, /매일 08:40/);
+  assert.match(card.whoSub, /실제 조립 착수자.*\(1234\)/);
+  assert.equal(channelCostOf({ config: { channel: '문자(LMS)' } }).kindLabel, '장문 문자');
+});
+
+test('외부 연동은 확인할 수 없는 조건을 추정하지 않고 실패만 있는 내역을 발송 중으로 표시하지 않는다', () => {
+  const row = { external: true, sender: '카페24', count: 2, failedCount: 2, trigger: '' };
+  assert.equal(buildConditionSummary(row).whenMain, '외부 발송 조건 미확인');
+  assert.equal(itemLight(row).tone, 'unknown');
+  assert.deepEqual(filterSmsItems([row], 'in_use'), []);
+  assert.equal(itemLight({ ...row, failedCount: 1 }).tone, 'on');
+  assert.equal(filterSmsItems([{ ...row, external: false }], 'in_use').length, 1);
 });
 
 test('buildConditionSummary: 수동 문구·카탈로그 고객/직원·외부 메이크 문구', () => {

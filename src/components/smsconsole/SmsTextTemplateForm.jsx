@@ -146,7 +146,7 @@ export default function SmsTextTemplateForm({ onSend, onCancel, onSaved, initial
   const [sendTime, setSendTime] = useState(v0.sendTime); // '' = 안 골랐음(칸에는 기본값이 보이고 저장 때는 빈 값)
   const [copyTo, setCopyTo] = useState(v0.copyTo || ''); // 사본 받을 번호(자동 발송이 고객에게 나간 날 같은 문자를 하루 1통)
   const [catchupOn, setCatchupOn] = useState(v0.catchupOn); // 이미 출고된 주문에도 한 번 보내기(기본 꺼짐)
-  const [catchupFrom, setCatchupFrom] = useState(v0.catchupFrom); // 출고일 시작일(오늘까지)
+  const [catchupFrom, setCatchupFrom] = useState(v0.catchupFrom); // 일괄 발송 대상의 출고 시작일
   const [catchupDaily, setCatchupDaily] = useState(v0.catchupDaily || ''); // 문구별 하루 최대 건수(비우면 전역 상한)
   const [catchupAt, setCatchupAt] = useState(v0.catchupAt); // 보낼 시각 'YYYY-MM-DDTHH:MM'(KST)
   const [catchupInfo, setCatchupInfo] = useState({ loading: false, error: '', data: null });
@@ -217,6 +217,7 @@ export default function SmsTextTemplateForm({ onSend, onCancel, onSaved, initial
   // 이미 출고된 주문 1회 발송 미리보기(읽기만)
   const catchupShown = autoKind === AUTO_KIND && catchupOn;
   const stageId = stages.find(item => item.key === activeKey)?.id;
+  const savedStage = initial?.id === stageId ? initial : siblings?.find(item => item.id === stageId);
   useEffect(() => {
     if (!catchupShown) { setCatchupInfo({ loading: false, error: '', data: null }); return undefined; }
     let alive = true;
@@ -348,6 +349,7 @@ export default function SmsTextTemplateForm({ onSend, onCancel, onSaved, initial
     autoCopyTo: showAdvCopy ? copyTo : '',
     autoCatchupAt: catchupShown ? catchupAt : '',
     autoCatchupFrom: catchupShown ? catchupFrom : '',
+    autoCatchupDone: Boolean(stageId && catchupShown && savedStage?.catchupDone && savedStage.catchupFrom === catchupFrom && savedStage.catchupAt === catchupAt),
     autoCatchupDaily: catchupShown ? catchupDaily : '',
     autoSales: dateKind ? chainSales : '',
     autoDaysOff: dateKind ? chainDaysOff : [],
@@ -970,7 +972,7 @@ export default function SmsTextTemplateForm({ onSend, onCancel, onSaved, initial
                             ) : null}
                           </span>
                         ) : null}
-                        {dateKind && daily === 'once' ? <span className="stf-chain-badge" title="기존 '납기 전까지 한 번만' 설정이 유지됩니다">놓친 건 납기 전까지 1회 발송</span> : null}
+                        {dateKind && daily === 'once' ? <span className="stf-chain-badge">놓친 건 기준일 당일까지 1회 발송</span> : null}
                         {dateKind && daily !== 'once' ? <label><input type="checkbox" className="stf-check" checked={daily} onChange={event => setDaily(event.target.checked)} />매일 반복</label> : null}
                         {dateKind ? <label><input type="checkbox" className="stf-check" checked={weekdays} onChange={event => setWeekdays(event.target.checked)} />평일만 (토·일 제외)</label> : null}
                       </div>

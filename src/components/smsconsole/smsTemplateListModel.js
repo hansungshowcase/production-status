@@ -1,7 +1,7 @@
 import {
   EXTERNAL_TEMPLATES, KINDS, SENDERS, SMS_CHANNELS, UNCLASSIFIED, groupByAudience, kindOfCatalogId, unclassifiedName,
 } from '../../../shared/smsTemplateKinds.js';
-import { autoConditionLine, autoConditionParts, autoTargetText, LEAD_SOURCE_FLOW_LABEL, isRegionKind, photoBadgeText, sendCostText, sendKindLabel, sendTimeLabel, viaLabel } from './smsTextTemplateFormModel.js';
+import { autoConditionLine, autoConditionParts, autoTargetText, catchupShipRange, LEAD_SOURCE_FLOW_LABEL, isRegionKind, leadWhenText, photoBadgeText, sendCostText, sendKindLabel, sendTimeLabel, viaLabel } from './smsTextTemplateFormModel.js';
 import { recipientWithPhoneTail, shortenPhonesInText } from '../../utils/phoneTail.js';
 
 // 문자 템플릿 목록 계산(순수 함수). /api/notification-overview 카탈로그를 카드 목록으로 바꾼다.
@@ -33,6 +33,7 @@ export function buildSmsItems(overview) {
         name: item.name || item.id,
         audience: audienceOf(group, item),
         trigger: item.trigger || '',
+        timing: item.timing || '',
         target: typeof item.target === 'string' ? item.target : '',
         count: recentCount(item),
         lastSentAt: item.recent?.latest?.occurred_at || '',
@@ -47,7 +48,8 @@ export function buildSmsItems(overview) {
   return out;
 }
 
-export const isInUse = (item) => (item?.count ?? 0) > 0;
+// 외부 발송 집계는 실패까지 포함하고, 자체 알림은 이미 성공 건수만 집계한다.
+export const isInUse = (item) => (item?.count ?? 0) > (item?.external ? (item.fail ?? item.failedCount ?? 0) : 0);
 
 // 최근 7일 건수 많은 순, 같으면 카탈로그 순서
 export function sortSmsItems(items) {
@@ -72,7 +74,7 @@ export function itemLight(item) {
   if (item?.external && item.sender !== SENDERS.program) {
     if (item.make_on === false) return { tone: 'off', text: '꺼짐' };
     if (item.make_on === true) return makeRunFresh(item.make_last_run) ? { tone: 'on', text: '켜짐' } : { tone: 'part', text: '켜짐(최근 실행 없음)' };
-    return (item.count ?? 0) - (item.fail ?? 0) > 0 ? { tone: 'on', text: '켜짐' } : { tone: 'unknown', text: '확인 안 됨' };
+    return isInUse(item) ? { tone: 'on', text: '최근 발송 기록' } : { tone: 'unknown', text: '확인 안 됨' };
   }
   return { tone: 'on', text: '켜짐' };
 }
@@ -251,7 +253,7 @@ export function conditionGroup(row) {
   const text = row?.autoKind ? autoConditionParts(row).when : `${row?.trigger || ''} ${row?.name || ''}`;
   if (!row?.autoKind && row?.preview !== undefined) return '조건 없음';
   // 순서가 뜻이다: '주문의'(문의 아님)·'작업지시서'(공정 아님)·날짜 기준 직원 알림(공정 미완료 조건이 붙어도 날짜 묶음)
-  if (/회원 ?가입|견적 ?문의|가입·문의/.test(text)) return '가입·문의';
+  if (/회원 ?가입|견적 ?문의|가입·문의|에어테이블 등록/.test(text)) return '가입·문의';
   if (/주문 (생성|등록|접수|결제)/.test(text)) return '주문 등록';
   if (/납기|출고 ?예정|출고 \d|미출고/.test(text)) return '납기·출고예정일';
   if (/출고 ?완료/.test(text)) return '출고 완료';
@@ -326,6 +328,7 @@ export function matchesSmsQuery(row, query, recipients = null) {
     row.body,
     row.preview,
     row.trigger,
+    row.timing,
     row.sender,
     row.who,
     row.scenario,
@@ -447,7 +450,7 @@ export function channelCostOf(row, { ataUnit = 13 } = {}) {
   // 5. 제작현황 카탈로그
   const cfgChan = String(row.config?.channel || '');
   if (cfgChan.includes('알림톡')) return finish('알림톡', wonKRW(ataPrice), `건당 ${wonKRW(ataPrice)} (실패 시 장문 45원)`, 'ata');
-  if (cfgChan === 'LMS') return finish('장문 문자', '45원', '건당 45원', 'sms');
+  if (cfgChan === 'LMS' || cfgChan === '문자(LMS)') return finish('장문 문자', '45원', '건당 45원', 'sms');
   if (cfgChan === 'SMS') return finish('단문 문자', '18원', '건당 18원', 'sms');
   if (cfgChan === 'MMS') return finish('사진 문자', '110원', '건당 110원', 'sms');
   if (row.policy?.status === 'paused') return finish('알림톡', '미발송', '정책 중단(미발송)', 'ata');
@@ -490,6 +493,7 @@ function buildMineConditionSummary(entry) {
   } else if (kind === 'order_plus_days') {
     whenMain = days === 0 ? '주문 등록 당일' : `주문 등록 ${days}일 뒤`;
     whenSub = `${timeText || '오전 10:00'} 발송`;
+    if (days === 0) whenSub += ' · 미발송 건은 주문일 3일 뒤까지 확인';
   } else if (kind === 'process_started_plus_days' || kind === 'process_completed_plus_days') {
     const verb = kind === 'process_completed_plus_days' ? '완료' : '시작';
     whenMain = `${step ? `${step} 공정 ` : '공정 '}${verb} ${days === 0 ? '당일' : `${days}일 뒤`}`;
@@ -505,7 +509,7 @@ function buildMineConditionSummary(entry) {
       whenSub = `매일 ${t} 발송`;
     } else if (entry.autoDaily === 'once') {
       whenMain = offset < 0 ? `${dateLabel} ${-offset}일 전 1번` : (offset > 0 ? `${dateLabel} ${offset}일 지남` : `${dateLabel} 당일`);
-      whenSub = `${t} 발송 · 놓친 건 ${dateLabel} 전까지 1회`;
+      whenSub = `${t} 발송 · 놓친 건 ${dateLabel} 당일까지 1회`;
     } else {
       whenMain = offset === 0 ? `${dateLabel} 당일` : (offset < 0 ? `${dateLabel} ${-offset}일 전` : `${dateLabel} ${offset}일 지남`);
       whenSub = `${t} 발송`;
@@ -515,12 +519,12 @@ function buildMineConditionSummary(entry) {
       tags.push(`${entry.autoUnlessStep} 공정 ${entry.autoUnlessMode === 'started' ? '미착수' : '미완료'} 주문만`);
     }
   } else if (kind === 'lead_plus_days') {
-    const leadLabel = LEAD_SOURCE_FLOW_LABEL[entry.autoLeadSource || ''] || '가입·문의';
+    whenMain = leadWhenText(entry, { card: true });
     if (days > 0) {
-      whenMain = `${leadLabel} ${days}일 뒤`;
       whenSub = `${timeText || '오전 9:30'} 발송`;
+    } else if (entry.autoLeadSource === 'airtable' && isAtaEntry(entry)) {
+      whenSub = '2분마다 새 문의 확인';
     } else {
-      whenMain = `${leadLabel} 즉시 (당일)`;
       whenSub = '접수 확인 후 바로 발송';
     }
   } else if (kind === 'member_joined') {
@@ -563,8 +567,8 @@ function buildMineConditionSummary(entry) {
     whoMain = '자사몰 회원가입 고객';
     whoSub = '가입 완료 회원';
   } else if (kind === 'lead_plus_days') {
-    whoMain = `${LEAD_SOURCE_FLOW_LABEL[entry.autoLeadSource || ''] || '가입·문의'} 고객`;
-    whoSub = '연락처가 남은 접수 건';
+    whoMain = entry.autoLeadSource === 'airtable' ? '견적 문의 고객' : entry.autoLeadSource === 'cafe24' ? '회원가입 고객' : '가입·문의 고객';
+    whoSub = '휴대폰 번호가 있는 접수 건';
   } else {
     whoMain = '제작 주문 고객';
     whoSub = '취소 주문 제외';
@@ -588,7 +592,9 @@ function buildMineConditionSummary(entry) {
     const interval = Number(entry.autoInterval) || 30;
     howMain = rep > 1 ? `번호당 최대 ${rep}번 (${interval}일 간격)` : '번호당 1번만';
   } else if (DATE_TRIGGER_KINDS.has(kind)) {
-    howMain = (entry.autoDaily === 'until' || entry.autoDaily === 'ongoing') ? '대상일 동안 하루 1번' : '주문·번호당 1번';
+    howMain = (entry.autoDaily === 'until' || entry.autoDaily === 'ongoing') ? '대상일 동안 하루 1번' : '같은 주문·번호는 기준일별 1회';
+  } else if (kind === 'lead_plus_days') {
+    howMain = '같은 번호는 등록일별 1회';
   } else if (IMMEDIATE_TRIGGER_KINDS.has(kind) && kind !== 'member_joined') {
     howMain = '주문·번호당 1번';
   } else {
@@ -598,10 +604,8 @@ function buildMineConditionSummary(entry) {
   let catchup = '';
   if (kind === 'ship_plus_days' && entry.autoCatchupAt) {
     const atText = String(entry.autoCatchupAt).replace('T', ' ');
-    const fromText = entry.autoCatchupFrom ? `${entry.autoCatchupFrom} ~ 오늘` : '처음 ~ 오늘';
     const dailyText = entry.autoCatchupDaily ? ` · 하루 최대 ${entry.autoCatchupDaily}건` : '';
-    const doneText = entry.autoCatchupDone ? ' · 발송 완료됨' : '';
-    catchup = `기존 출고건 일괄 발송 예약: ${atText} (${fromText} 출고분${dailyText}${doneText})`;
+    catchup = `기존 출고건 일괄 ${entry.autoCatchupDone ? '발송 완료됨' : '발송 예약'} · ${atText} · 출고일 ${catchupShipRange(entry)}${dailyText}`;
   }
 
   return { manual: false, whenMain, whenSub, whoMain, whoSub, howMain, howSub, catchup, tags: uniqTags(tags) };
@@ -621,9 +625,10 @@ function buildCatalogConditionSummary(item, recipients) {
   } else if (triggerParts.length === 1) {
     whenMain = triggerParts[0];
   } else {
-    whenMain = item.sender === '카페24' ? '쇼핑몰 주문·회원 이벤트' : '자동 조건 확인 필요';
-    whenSub = item.sender === '카페24' ? '카페24 설정 조건에 따라 자동 발송' : '';
+    whenMain = item.external ? '외부 발송 조건 미확인' : '자동 조건 확인 필요';
+    whenSub = item.external && item.sender ? `${item.sender} 연동` : '';
   }
+  if (item.timing) whenSub = joinDot(whenSub, item.timing.replace(' KST', '').replace(/^KST /, ''));
 
   let whoMain = '';
   let whoSub = '';
@@ -633,6 +638,10 @@ function buildCatalogConditionSummary(item, recipients) {
   } else if (item.external) {
     whoMain = item.who || item.audience?.label || '직원';
     whoSub = '외부 연동 수신자';
+  } else if (item.target && ['chonbe_alert', 'internal_overdue_unshipped', 'internal_overdue_equipment', 'internal_ship_day'].includes(item.id)) {
+    // 명단 전체가 아니라 각 주문의 담당자에게 전송되는 조건을 유지한다.
+    whoMain = item.id === 'internal_overdue_equipment' ? '영업담당자·조립 착수자·지정 수신자' : '주문별 영업담당자';
+    whoSub = shortenPhonesInText(item.target);
   } else if (Array.isArray(recipients)) {
     const people = staffRecipientsOf(item.target, recipients);
     if (people.length > 0) {
@@ -662,6 +671,7 @@ function buildCatalogConditionSummary(item, recipients) {
   if (item.active === false) tags.push('꺼짐 상태 (자동화 꺼져 있음)');
   if (item.policy?.status === 'paused') tags.push(item.policy.label || '정책 중단');
   if (item.config?.status === 'incomplete') tags.push(item.config.label || '설정 미완료');
+  if (item.config?.status === 'conditional' && item.config.reason) tags.push(item.config.reason);
   if (item.config?.status === 'test') tags.push('테스트 기록만 남음 (실제 미발송)');
 
   return { manual: false, whenMain, whenSub, whoMain, whoSub, howMain, howSub, catchup: '', tags: uniqTags(tags) };

@@ -158,6 +158,10 @@ test('상태는 우선순위에 따라 쉬운 문구 하나로 표시하고 미�
     notificationReasonPresentation('평일 예약 실행과 LMS 발송 조건이 충족되었습니다.'),
     notificationReasonPresentation('이벤트 발생 시 LMS 발송 조건이 충족되었습니다.'),
   );
+  assert.equal(
+    notificationReasonPresentation('매일 5분 주기 감시와 관리자 LMS 발송 조건이 충족되었습니다.'),
+    '매일 5분마다 차단 여부를 확인하고 관리자에게 장문문자를 보낼 설정이 준비됐습니다.',
+  );
   assert.doesNotMatch(componentSource, /정책 사용/);
 });
 

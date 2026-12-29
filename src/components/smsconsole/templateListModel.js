@@ -251,7 +251,8 @@ export function ataLightState(item, { linkedCount = 0, activeLinkedCount = 0, ca
     : null;
   const recentSuccess = used !== null ? Math.max(used, extSuccess ?? 0) : extSuccess;
   if (recentSuccess !== null && recentSuccess > 0) {
-    return { tone: 'on', label: '켜짐', detailLabel: '켜짐', active: true };
+    // 최근 내역만 있는 경우 외부 서비스의 현재 설정까지 확인한 것은 아니다.
+    return { tone: 'on', label: '최근 발송 기록', detailLabel: '최근 발송 기록', active: true };
   }
   if (((rawCount ?? 0) > 0 || (cardExtras && (Number(cardExtras.count7) || 0) > 0)) && (recentSuccess ?? 0) === 0) {
     return { tone: 'part', label: '최근 실패뿐', detailLabel: '최근 실패뿐', active: false };

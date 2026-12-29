@@ -5,6 +5,7 @@ import { handleNotificationOverview } from '../api/notification-overview.js';
 import {
   attachRecentResults,
   buildNotificationCatalog,
+  loadConsoleAutoItems,
   loadNotificationOverview,
 } from '../api/_lib/notificationOverview.js';
 import {
@@ -106,6 +107,28 @@ test('납기 경과 알림 정의는 전부 자동 카탈로그화되고 기존 
   ]);
   assert.doesNotMatch(`${equipmentTarget} ${packing.target}`, /010-\d{4}-\d{4}/);
 });
+test('평일 생산 알림은 출고예정일을 우선하고 당일부터 기준 일수 전까지 판정한다', () => {
+  const rules = [
+    ['internal_design_due', 9, '도면설계 미완료 · 2026-11-12 이후 등록 주문'],
+    ['internal_laser_due', 8, '레이저작업 미완료'],
+    ['internal_welding_due', 6, '용접작업 미착수'],
+    ['internal_assembly_due', 4, '조립작업 미완료'],
+    ['chonbe_alert', 5, '분체작업 미착수'],
+  ];
+  for (const [id, days, condition] of rules) {
+    const item = itemById(readyEnv(), id);
+    assert.equal(item.trigger, `생산중 · 출고예정일(없으면 납기일) 0~${days}일 전 · ${condition}`);
+    assert.equal(item.timing, '월~금 08:40 KST');
+  }
+});
+
+test('문자 전달 감시는 주말에도 5분마다 실행한다', () => {
+  const monitor = itemById(readyEnv(), 'sms_delivery_block_admin_alert');
+  assert.equal(monitor.timing, '매일 5분 주기');
+  assert.equal(monitor.configuration.status, 'ready');
+  assert.match(monitor.configuration.reason, /매일 5분 주기/);
+});
+
 test('고객 알림은 실제 실행 설정과 정책 중단을 구분한다', () => {
   const ready = readyEnv();
   assert.equal(itemById(ready, 'customer_ordered').configuration.status, 'ready');
@@ -403,4 +426,23 @@ test('콘솔에서 켜 둔 고객용 자동 문구를 고객 그룹 끝에 붙�
   assert.equal(added.recent.counts.total, 5);
   assert.equal(customer.length, 6);
   assert.equal(result.groups.find(group => group.id === 'internal').items.length, 11);
+});
+
+test('콘솔 자동 문구 현황에 배송 주소 지역 제한을 표시한다', async () => {
+  const base = { name: '안내', body: '문구', auto_audience: 'customer', auto_days: 3 };
+  const items = await loadConsoleAutoItems({
+    async execute(query) {
+      if (!query.sql.includes('FROM sms_text_templates')) return { rows: [] };
+      assert.match(query.sql, /\bauto_chain\b/);
+      return { rows: [
+        { ...base, id: 34, auto_kind: 'order_created', auto_chain: '{"region":"seoul_gyeonggi"}' },
+        { ...base, id: 35, auto_kind: 'ship_plus_days', auto_chain: { region: 'seoul_gyeonggi' } },
+        { ...base, id: 36, auto_kind: 'ship_plus_days' },
+      ] };
+    },
+  }, NOW, NOW.toISOString());
+  assert.equal(items.length, 3);
+  assert.match(items[0].target, /배송 주소 서울·경기만/);
+  assert.match(items[1].target, /배송 주소 서울·경기만/);
+  assert.doesNotMatch(items[2].target, /배송 주소 서울·경기만/);
 });

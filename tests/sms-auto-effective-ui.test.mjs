@@ -34,10 +34,10 @@ test('autoEffective: 일괄 발송 멈춤·하루 상한 도달은 part(정상 �
 test('autoTargetText: 종류별 실제 조건', () => {
   assert.equal(autoTargetText({ autoKind: 'ship_plus_days', autoDays: 20 }), '주문 상태 출고완료 · 출고일+20일=오늘(3일 지난 건까지) · 수신거부·중복번호 제외 · 번호당 1회');
   assert.equal(autoTargetText({ autoKind: 'order_plus_days', autoDays: 5, autoRepeat: 2, autoInterval: 30 }), '주문일+5일=오늘(3일 지난 건까지) · 취소 주문 제외 · 수신거부·중복번호 제외 · 번호당 2회(30일 간격)');
-  assert.equal(autoTargetText({ autoKind: 'due_date', autoOffset: -3, autoWeekdays: true, autoUnlessStep: '레이저', autoUnlessMode: 'completed' }), '주문 상태 제작 중 · 납기일 3일 전=오늘 · 평일만(토·일 안 보냄) · 레이저 공정 미완료인 주문만 · 번호·주문당 1번');
+  assert.equal(autoTargetText({ autoKind: 'due_date', autoOffset: -3, autoWeekdays: true, autoUnlessStep: '레이저', autoUnlessMode: 'completed' }), '주문 상태 제작 중 · 납기일 3일 전=오늘 · 평일만(토·일 안 보냄) · 레이저 공정 미완료인 주문만 · 같은 주문·번호는 기준일별 1회');
   assert.match(autoTargetText({ autoKind: 'ship_or_due', autoOffset: 0 }), /^주문 상태 제작 중 · 출고예정일\(없으면 납기일\) 당일=오늘/);
   assert.match(autoTargetText({ autoKind: 'ship_scheduled', autoOffset: -1, autoDaily: 'until' }), /출고예정일 1일 전부터 당일까지 매일=오늘.*하루 1번/);
-  assert.equal(autoTargetText({ autoKind: 'lead_plus_days', autoDays: 3, autoLeadSource: 'cafe24' }), '카페24 회원가입 접수일+3일=오늘 · 번호가 남아 있는 접수만 · 번호당 1번');
+  assert.equal(autoTargetText({ autoKind: 'lead_plus_days', autoDays: 3, autoLeadSource: 'cafe24' }), '카페24 회원가입 3일 뒤 · 휴대폰 번호가 있는 회원가입 건 · 미발송 건은 예정일 5일 뒤까지 확인 · 같은 번호는 등록일별 1회');
   assert.equal(autoTargetText({ autoKind: 'member_joined' }), '카페24 회원가입 즉시(켠 뒤 24시간 안 가입) · 번호당 1번');
   assert.match(autoTargetText({ autoKind: 'order_created' }), /^주문 등록 즉시.*취소 주문 제외/);
   assert.match(autoTargetText({ autoKind: 'process_started', autoStep: '도면설계' }), /^도면설계 공정 시작 시각이 기록된 주문/);
