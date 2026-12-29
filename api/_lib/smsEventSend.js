@@ -553,7 +553,7 @@ export async function runEventSend(template, deps = {}) {
   const out = { template_id: template.id, ran: false, reason: '', targets: 0, claimed: 0, sent: 0, failed: 0, uncertain: 0 };
   if (!template.auto_enabled || !autoOn(env)) return { ...out, reason: 'off' };
   const bms = isBmsTemplate(template); // 브랜드메시지(자유형): 알림톡 갈래 안전장치를 그대로 쓰되 KST 08:00~20:00 사이에만 보낸다
-  if (!inSendWindow(nowMs) || (bms && !bmsInWindow(nowMs))) return { ...out, reason: 'night' };
+  if ((deps.receipt !== true && !inSendWindow(nowMs)) || (bms && !bmsInWindow(nowMs))) return { ...out, reason: 'night' }; // receipt = 접수 완료 크론(lead-receipt)만 밤에도 보낸다
   if (!isInfoTemplate(template)) return { ...out, reason: 'no_auto' };
   if (isEventKind(template.auto_kind) && template.auto_weekdays && kstWeekend(nowMs)) return { ...out, reason: 'weekend' }; // 평일만: KST 토·일 무동작
   const lead = isLeadKind(template.auto_kind);
@@ -578,7 +578,7 @@ export async function runEventSend(template, deps = {}) {
     await pollSignups(db, { env, fetchImpl, nowMs, warn });
   }
   const today = kstDate(nowMs);
-  if (ata) { // 접수 뒤 전부 실패한 그룹: 행을 지웠다 → 일괄 발송분이면 멈추고, 평소 발송분이면 1시간 쉰다(같은 실행에서 다시 보내지 않는다)
+  if (ata && deps.receipt !== true) { // 접수 뒤 전부 실패한 그룹: 행을 지웠다 → 일괄 발송분이면 멈추고, 평소 발송분이면 1시간 쉰다(같은 실행에서 다시 보내지 않는다). receipt 는 5분 크론에 맡긴다
     const rechecked = await recheckAtaGroups(db, template, vendor, { nowMs, fetchImpl, warn });
     if (rechecked) return { ...out, ran: true, reason: rechecked === 'paused' ? 'catchup_paused' : 'ata_failed' };
   }

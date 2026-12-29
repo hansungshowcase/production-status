@@ -30,7 +30,7 @@ async function ensurePollSchema(db) {
 
 const text = value => (Array.isArray(value) ? value.join(' ') : String(value ?? ''));
 
-export async function pollAirtableLeads(db, { env = process.env, fetchImpl = fetch, nowMs = Date.now(), warn = console.warn } = {}) {
+export async function pollAirtableLeads(db, { env = process.env, fetchImpl = fetch, nowMs = Date.now(), warn = console.warn, everyMs = POLL_EVERY_MS } = {}) {
   const config = airtableEnv(env);
   if (!config) return 0;
   try {
@@ -38,7 +38,7 @@ export async function pollAirtableLeads(db, { env = process.env, fetchImpl = fet
     const claimed = await db.execute({
       sql: `INSERT INTO sms_lead_poll (source, last_poll_at) VALUES ('airtable', ?)
         ON CONFLICT (source) DO UPDATE SET last_poll_at = EXCLUDED.last_poll_at WHERE sms_lead_poll.last_poll_at IS NULL OR sms_lead_poll.last_poll_at < ? RETURNING source`,
-      args: [iso(nowMs), iso(nowMs - POLL_EVERY_MS)],
+      args: [iso(nowMs), iso(nowMs - everyMs)],
     });
     if (!claimed.rows?.[0]) return 0;
     const formula = `IS_AFTER(CREATED_TIME(), '${iso(nowMs - LOOKBACK_MS)}')`;

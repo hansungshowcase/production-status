@@ -214,7 +214,7 @@ test('order_plus_days 대상에서 cancelled 제외 · api auto_meta · 생산 �
   const code = ['api/_lib/smsEventSend.js', 'api/cron/sms-auto.js'].map(f => fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8')).join('\n');
   assert.equal(/(INSERT\s+INTO|UPDATE|DELETE\s+FROM|ALTER\s+TABLE)\s+(orders|processes|notification_log)\b/i.test(code), false);
   const vercel = JSON.parse(fs.readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
-  assert.equal(vercel.crons.length, 10); // 2단계-나: 즉시형 크론 1줄 추가
+  assert.equal(vercel.crons.length, 11); // 2단계-나: 즉시형 크론 1줄 추가 + 접수 완료 크론 1줄
   assert.deepEqual(vercel.crons[8], { path: '/api/cron/sms-auto', schedule: '0 1 * * *' });
   const res = { code: 0, body: null, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; }, setHeader() {}, end() {} };
   await handleSmsConsole({ method: 'GET', query: { resource: 'auto_meta' }, headers: {} }, res, { staff: STAFF, db: fakeDb() });

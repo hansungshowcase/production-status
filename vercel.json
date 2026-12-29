@@ -20,7 +20,8 @@
     { "path": "/api/cron/sheet-sync", "schedule": "* * * * *" },
     { "path": "/api/cron/external-cleanup", "schedule": "*/5 * * * *" },
     { "path": "/api/cron/sms-auto", "schedule": "0 1 * * *" },
-    { "path": "/api/cron/sms-auto-event", "schedule": "*/5 * * * *" }
+    { "path": "/api/cron/sms-auto-event", "schedule": "*/5 * * * *" },
+    { "path": "/api/cron/lead-receipt", "schedule": "*/2 * * * *" }
   ],
   "redirects": [
     { "source": "/r", "destination": "https://search.google.com/local/writereview?placeid=ChIJ-bkwLD99fDUR2cot00FbA3c", "permanent": false }
