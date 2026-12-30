@@ -75,12 +75,13 @@ export function recentGroups(groups, limit = 5) {
   return list.slice(0, limit).map((g, i) => {
     const id = String(g?.group_id || '');
     const types = Array.isArray(g?.types) ? g.types.filter(Boolean) : [];
-    const state = groupState(g || {});
+    const result = g?.scoped_final_counts || g?.final_counts;
+    const state = groupState(result || g || {});
     return {
       key: id || `idx-${i}`,
       time: kstTime(g?.created_at),
       kind: String(g?.type_label || types.join('·') || '-'),
-      total: num(g?.total),
+      total: num(result?.total ?? g?.total),
       stateLabel: state.label,
       tone: state.tone,
       idTail: id ? id.slice(-8) : '',

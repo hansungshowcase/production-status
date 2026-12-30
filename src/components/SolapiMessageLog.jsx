@@ -451,10 +451,10 @@ export default function SolapiMessageLog({
         <p>
           쏠라피에 닿기 전에 멈춘 문자(키 미설정·시험 기록·요청 실패)는 이 탭에 없고 &apos;고객 발송 관리&apos;·&apos;직원 발송 관리&apos; 메뉴에 있습니다.
         </p>
-        {data?.partial ? <p className="solapi-log-notice__warn">건수가 많아 1,500건까지만 표시합니다(일부 누락).</p> : null}
+        {data?.partial ? <p className="solapi-log-notice__warn">조회 한도 또는 정보 부족으로 하루 최대 1,500건까지만 표시합니다(일부 누락).</p> : null}
         {notConfigured ? <p className="solapi-log-notice__warn">쏠라피 키가 설정되지 않아 조회할 수 없습니다.</p> : null}
         {data?.groups_partial ? <p className="solapi-log-notice__warn">쏠라피 요청 목록을 일부만 불러왔습니다. 요청 정보가 없는 경우 확인된 메시지 기준으로 표시합니다.</p> : null}
-        {view === 'groups' ? <p>요청별 현황은 해당 요청의 전체 건수이며, 하루 합계는 조회한 날짜·구분의 건별 기록 기준입니다.</p> : null}
+        {view === 'groups' ? <p>접수·발송 건수는 요청 전체의 시도 횟수입니다. 최종 결과는 선택한 구분과 채널에서 원본과 대체 문자를 한 건으로 셉니다.</p> : <p>채널은 최종 발송 수단 기준입니다. 대체 발송은 메시지 종류 검색에서 원본과 대체 종류로 모두 찾을 수 있습니다.</p>}
       </div>
 
       <div className="solapi-log-chips" role="group" aria-label="필터">

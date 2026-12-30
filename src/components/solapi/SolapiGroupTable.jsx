@@ -8,10 +8,10 @@ function pct(part, total) {
 }
 
 function StatusCell({ group }) {
-  const done = group.status === 'COMPLETE';
+  const done = group.status === 'COMPLETE' && group.final_counts && !group.final_counts.failed && !group.final_counts.pending;
   return (
     <span className="sgt-status">
-      <span className="sgt-status-total">총 {group.total || 0}건</span>
+      <span className="sgt-status-total">{group.inferred ? '건별' : '접수'} {group.total || 0}건</span>
       <strong className="sgt-status-label">{group.inferred ? '메시지 기준' : group.status_label || group.status || '-'}</strong>
       {done ? <span className="sgt-check" aria-hidden="true">✓</span> : null}
     </span>
@@ -36,15 +36,23 @@ function TypeCell({ group }) {
 }
 
 function StateCell({ group }) {
-  const total = (group.failed || 0) + (group.success || 0) + (group.pending || 0);
+  const result = group.scoped_final_counts || group.final_counts;
+  if (!result) {
+    return (
+      <span className="sgt-state">
+        <span className="sgt-counts">최종 결과 확인 못 함{!group.inferred ? ` · 시도 기준 실패 ${group.failed} / 성공 ${group.success} / 발송중 ${group.pending}` : ''}</span>
+      </span>
+    );
+  }
+  const total = result.total;
   return (
     <span className="sgt-state">
-      <span className="sgt-bar" role="img" aria-label="현황 비율">
-        <span className="sgt-bar-seg" style={{ width: `${pct(group.failed || 0, total)}%`, background: BAR_COLOR.failed }} />
-        <span className="sgt-bar-seg" style={{ width: `${pct(group.success || 0, total)}%`, background: BAR_COLOR.success }} />
-        <span className="sgt-bar-seg" style={{ width: `${pct(group.pending || 0, total)}%`, background: BAR_COLOR.pending }} />
+      <span className="sgt-bar" role="img" aria-label="최종 발송 결과 비율">
+        <span className="sgt-bar-seg" style={{ width: `${pct(result.failed, total)}%`, background: BAR_COLOR.failed }} />
+        <span className="sgt-bar-seg" style={{ width: `${pct(result.success, total)}%`, background: BAR_COLOR.success }} />
+        <span className="sgt-bar-seg" style={{ width: `${pct(result.pending, total)}%`, background: BAR_COLOR.pending }} />
       </span>
-      <span className="sgt-counts">실패 {group.failed || 0} / 성공 {group.success || 0} / 발송중 {group.pending || 0}</span>
+      <span className="sgt-counts">최종 {total}건 · 성공 {result.success} / 실패 {result.failed} / 발송중 {result.pending}{result.replaced > 0 ? ` · 대체 ${result.replaced}건 포함` : ''}</span>
     </span>
   );
 }

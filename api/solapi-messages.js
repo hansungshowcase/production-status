@@ -71,6 +71,25 @@ function countTemplates(items) {
   return Object.fromEntries(byId);
 }
 
+// 요청 통계에는 대체 전 실패와 대체 시도가 모두 들어간다.
+// 원시 접수 건수는 검색·상세에 남기고, 최종 결과는 같은 날짜의 건별 메시지를 확인할 수 있을 때만 표시한다.
+function attachGroupResults(groups, everything, visible, partial) {
+  const byId = new Map();
+  for (const item of everything) {
+    if (!item.group_id) continue;
+    if (!byId.has(item.group_id)) byId.set(item.group_id, []);
+    byId.get(item.group_id).push(item);
+  }
+  const scope = visible === everything ? null : new Set(visible);
+  for (const group of groups) {
+    const items = byId.get(group.group_id) || [];
+    const attempts = items.length + items.filter(item => item.original_message_id).length;
+    const complete = !partial && items.length > 0 && (group.inferred || attempts === group.total);
+    group.final_counts = complete ? countItems(items).all : null;
+    if (scope && complete) group.scoped_final_counts = countItems(items.filter(item => scope.has(item))).all;
+  }
+}
+
 const queryValue = value => (Array.isArray(value) ? value[0] : value);
 const emptyCounts = () => ({ total: 0, success: 0, pending: 0, failed: 0, replaced: 0 });
 const bad = (res, error) => res.status(400).json({ error });
@@ -218,6 +237,7 @@ export async function handleSolapiMessages(req, res, { db, fetchImpl, rateLimitC
   const inferredGroups = buildGroups(everything.filter(item => !providerIds.has(item.group_id)));
   let allGroups = [...providerGroups, ...inferredGroups]
     .sort((a, b) => Date.parse(b.created_at || '') - Date.parse(a.created_at || ''));
+  attachGroupResults(allGroups, everything, byAudience, solapi.partial);
   const scopedAudiences = new Map();
   if (channel !== 'all') {
     for (const item of all) {

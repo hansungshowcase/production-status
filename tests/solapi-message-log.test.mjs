@@ -351,6 +351,7 @@ test('그룹 보기: 출처·구분 필터·그룹 필터·group_counts(혼합�
   assert.equal(byId.GMIX0000001.audience, 'mixed');
   assert.equal(byId.GMIX0000001.status_label, '처리완료');
   assert.equal(byId.GMIX0000001.failed, 1);
+  assert.equal(byId.GMIX0000001.final_counts, null, '접수 5건 중 2건만 확인되면 최종 결과를 확정하지 않는다');
   clearSolapiMessageCache(); clearSolapiGroupCache();
   const staff = await call({ audience: 'staff' }, { messages: [a, b, c], fetchOpts: { groups } });
   assert.deepEqual(staff.response.body.groups.map(g => g.group_id), ['GMIX0000001']);
@@ -569,4 +570,31 @@ test('category: sms_auto_sends·보내기 화면 groupId 가 있으면 (메이�
   assert.equal(byId[ytAuto.messageId].category, '유튜브 인터뷰(제작현황)');
   assert.equal(byId[manualAd.messageId].sender_label, '보내기 화면');
   assert.equal(byId[manualAd.messageId].category, '광고 문자(보내기 화면)');
+});
+
+test('대체 발송은 접수 횟수를 보존하고 요청별 최종 결과와 선택한 범위에서는 한 건으로 센다', async () => {
+  const id = 'GTEST1111111';
+  const messages = [
+    msg({ groupId: id, type: 'ATA', statusCode: '3040' }),
+    msg({ groupId: id, type: 'LMS', replacement: true, dateCreated: '2026-11-11T02:00:01.000Z' }),
+    msg({ groupId: id, type: 'ATA', statusCode: '3040', to: OTHER_PHONE }),
+    msg({ groupId: id, type: 'LMS', statusCode: '2012', replacement: true, to: OTHER_PHONE, dateCreated: '2026-11-11T02:00:01.000Z' }),
+    msg({ groupId: id, type: 'ATA', to: INTERNAL_ALERT_CONTACTS.laser.phone, statusCode: '3000' }),
+  ];
+  const groups = [SLIM(id, { count: { total: 5, sentTotal: 5, sentSuccess: 1, sentFailed: 3, sentPending: 1, sentReplacement: 2 } })];
+  const args = { messages, fetchOpts: { groups } };
+  const { response } = await call({ min_total: '5' }, args);
+  const [group] = response.body.groups;
+  assert.deepEqual([group.total, group.failed, group.replacement], [5, 3, 2]);
+  assert.deepEqual(group.final_counts, { total: 3, success: 1, failed: 1, pending: 1, replaced: 2 });
+  const { response: scoped } = await call({ audience: 'staff', channel: 'kakao' }, args);
+  const { response: detail } = await call({ view: 'messages', group_id: id, audience: 'staff', channel: 'kakao' }, args);
+  assert.deepEqual(scoped.body.groups[0].scoped_final_counts, { total: 1, success: 0, failed: 0, pending: 1, replaced: 0 });
+  assert.deepEqual(scoped.body.groups[0].scoped_final_counts, detail.body.filtered_counts);
+  assert.deepEqual(detail.body.group_map[id].final_counts, group.final_counts);
+});
+
+test('건별 내역 없는 예약 요청은 최종 성공·실패 0건으로 단정하지 않는다', async () => {
+  const { response } = await call({}, { fetchOpts: { groups: [SLIM('GSCHEDULE01', { status: 'SCHEDULED' })] } });
+  assert.equal(response.body.groups[0].final_counts, null);
 });

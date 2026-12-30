@@ -4,7 +4,7 @@
 .sgt-row {
   display: grid;
   /* 구분 칸은 무슨 문자인지(종류·출처)가 보이도록 넓게 */
-  grid-template-columns: 112px 190px 130px 130px minmax(0, 1.1fr) minmax(0, 1.3fr);
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 0.9fr) minmax(0, 1.9fr) minmax(0, 1.1fr);
   column-gap: 12px;
   align-items: center;
   box-sizing: border-box;
@@ -27,7 +27,7 @@
 .sgt-aud-other, .sgt-aud-mixed { background: #eceef2; color: #555; }
 .sgt-cat { min-width: 0; overflow: hidden; font-size: 12px; line-height: 1.25; color: #555; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 
-.sgt-status { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; white-space: nowrap; }
+.sgt-status { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 2px 5px; min-width: 0; word-break: keep-all; }
 .sgt-status-total { font-size: 12px; color: #999; }
 .sgt-status-label { font-weight: 700; }
 .sgt-check { color: #1fa65a; font-weight: 700; }
@@ -35,10 +35,10 @@
 .sgt-types { display: inline-flex; flex-wrap: wrap; gap: 2px; }
 .sgt-badge { display: inline-block; min-width: 38px; padding: 1px 6px; border-radius: 2px; font-size: 11px; font-weight: 700; line-height: 16px; text-align: center; }
 
-.sgt-state { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.sgt-bar { flex: none; display: flex; width: 100px; height: 10px; border-radius: 2px; overflow: hidden; background: #eceef2; }
+.sgt-state { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-width: 0; padding: 6px 0; }
+.sgt-bar { flex: none; display: flex; width: 100px; max-width: 100%; height: 8px; border-radius: 2px; overflow: hidden; background: #eceef2; }
 .sgt-bar-seg { display: block; height: 100%; }
-.sgt-counts { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.sgt-counts { min-width: 0; overflow-wrap: anywhere; word-break: keep-all; line-height: 1.4; font-size: 13px; }
 
 @media (max-width: 768px) {
   .sgt-head { display: none; }
@@ -68,5 +68,6 @@
 }
 
 @media (min-width: 769px) {
-  .sgt-row { height: 41px; }
+  .sgt-row { padding-block: 3px; }
+  .sgt-cell-date { overflow-wrap: anywhere; }
 }

@@ -124,10 +124,11 @@ export default function SolapiMessageDetail({ item, group, checkedAt, onClose })
   // 서버 type_label 에 이미 'BMS FREE → LMS' 처럼 화살표가 들어 있으면 그대로 쓴다(겹침 방지)
   const replacedType = item.replaced_from && !String(typeLabel).includes('→') ? `${item.replaced_from} → ${typeLabel}` : typeLabel;
   const log = Array.isArray(item.log) ? item.log : [];
-  const counts = [
-    ['접수 건수', group && group.total], ['발송 건수', group && group.sent_total], ['성공', group && group.success],
-    ['실패', group && group.failed], ['발송중', group && group.pending], ['대체발송', group && group.replacement],
-    ['환급', group && group.refund],
+  const final = group?.final_counts;
+  const counts = !group || group.inferred ? [] : [
+    ['전체 접수 건수', group.total], ['발송 시도 건수', group.sent_total], ['시도 성공', group.success],
+    ['시도 실패', group.failed], ['시도 진행 중', group.pending], ['대체 시도', group.replacement],
+    ['환급', group.refund],
   ];
 
   return (
@@ -225,6 +226,9 @@ export default function SolapiMessageDetail({ item, group, checkedAt, onClose })
                 <Field label="그룹 ID" wide>{group.group_id}</Field>
                 <Field label="상태">{group.inferred ? '요청 정보 없음(메시지 기준)' : group.status_label}</Field>
                 <Field label="발송 출처">{group.source || '-'}</Field>
+                <Field label="전체 요청의 최종 결과" wide>
+                  {final ? `총 ${final.total}건 · 성공 ${final.success} · 실패 ${final.failed} · 발송중 ${final.pending} · 대체 ${final.replaced}건 포함` : '건별 결과를 모두 확인할 수 없습니다.'}
+                </Field>
                 {counts.map(([label, value]) => <Field key={label} label={label}>{value ?? '-'}</Field>)}
                 <Field label="생성 시각">{fmtFull(group.created_at)}</Field>
                 <Field label="발송 시각">{fmtFull(group.sent_at)}</Field>
