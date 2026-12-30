@@ -735,9 +735,10 @@ export async function autoStatus(db, { id, nowMs = Date.now(), env = process.env
   const today = kstDate(nowMs);
   const sums = (await db.execute({ sql: "SELECT status, COUNT(*) AS n, MAX(kst_date) AS last FROM sms_auto_sends WHERE template_id = ? AND COALESCE(reason, '') <> 'make_migrated' GROUP BY status", args: [templateId] })).rows || [];
   const count = status => Number(sums.find(row => row.status === status)?.n) || 0;
-  const rows7 = (await db.execute({ sql: "SELECT status, COUNT(*) AS n FROM sms_auto_sends WHERE template_id = ? AND status IN ('sent', 'failed') AND kst_date >= ? GROUP BY status", args: [templateId, addDays(today, -6)] })).rows || [];
+  const rows7 = (await db.execute({ sql: "SELECT status, COUNT(*) AS n, COUNT(*) FILTER (WHERE kst_date = ?) AS today_n FROM sms_auto_sends WHERE template_id = ? AND status IN ('sent', 'failed') AND kst_date >= ? AND kst_date <= ? AND COALESCE(reason, '') <> 'make_migrated' GROUP BY status", args: [today, templateId, addDays(today, -6), today] })).rows || [];
   const sent7 = Number(rows7.find(row => row.status === 'sent')?.n) || 0;
   const failed7 = Number(rows7.find(row => row.status === 'failed')?.n) || 0;
+  const sentToday = Number(rows7.find(row => row.status === 'sent')?.today_n) || 0;
   let todayTargets = 0;
   if (isAutoKind(template.auto_kind) && daysOk(template)) {
     const startDate = template.auto_start_date || addDays(today, -template.auto_days);
@@ -746,7 +747,7 @@ export async function autoStatus(db, { id, nowMs = Date.now(), env = process.env
   const reason = !isAutoKind(template.auto_kind) ? 'no_auto' : (isProcessPlusKind(template.auto_kind) && !STEPS.includes(template.auto_step) ? 'no_step' : adCheckOf(template));
   return reply(200, withEffective({
     enabled: template.auto_enabled && autoSettings(env).on, no_provider: !getSendProvider() || !hasSolapiCredentials(), ata_backoff: false, failed_7d: failed7, auto_skip_reason: template.auto_skip_reason || '', cron_last_run: await cronLastRun(db), days: template.auto_days, start_date: template.auto_start_date || '',
-    today_targets: todayTargets, sent_7d: sent7, sent_total: count('sent'), failed_total: count('failed'), uncertain_total: count('uncertain') + count('claimed'),
+    today_targets: todayTargets, sent_today: sentToday, sent_7d: sent7, sent_total: count('sent'), failed_total: count('failed'), uncertain_total: count('uncertain') + count('claimed'),
     last_sent_date: sums.find(row => row.status === 'sent')?.last || '', enable_blocked_reason: reason,
     ...(template.auto_kind === AUTO_KIND && template.auto_catchup_at && template.auto_catchup_paused ? { catchup_paused: true, catchup_error: template.auto_catchup_error } : {}),
   }, nowMs));

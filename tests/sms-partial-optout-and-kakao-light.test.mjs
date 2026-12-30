@@ -130,18 +130,21 @@ function makeAutoDb({ orders = [], sends = [], template = {} } = {}) {
       }
       if (t.startsWith('SELECT status, COUNT(*) AS n, MAX(kst_date) AS last FROM sms_auto_sends')) {
         const by = {};
-        for (const r of state.sends.filter(x => x.template_id === args[0])) {
+        for (const r of state.sends.filter(x => x.template_id === args[0] && x.reason !== 'make_migrated')) {
           by[r.status] = by[r.status] || { status: r.status, n: 0, last: '' };
           by[r.status].n += 1;
           if (r.kst_date > by[r.status].last) by[r.status].last = r.kst_date;
         }
         return { rows: Object.values(by) };
       }
-      if (t.startsWith("SELECT status, COUNT(*) AS n FROM sms_auto_sends WHERE template_id = ? AND status IN ('sent', 'failed')")) {
+      if (t.startsWith('SELECT status, COUNT(*) AS n, COUNT(*) FILTER') && t.includes('FROM sms_auto_sends')) {
+        const [today, templateId, start, end] = args;
         const by = {};
-        for (const r of state.sends.filter(x => x.template_id === args[0] && (x.status === 'sent' || x.status === 'failed') && x.kst_date >= args[1])) {
-          by[r.status] = by[r.status] || { status: r.status, n: 0 };
+        for (const r of state.sends.filter(x => x.template_id === templateId && ['sent', 'failed'].includes(x.status)
+          && x.kst_date >= start && x.kst_date <= end && x.reason !== 'make_migrated')) {
+          by[r.status] = by[r.status] || { status: r.status, n: 0, today_n: 0 };
           by[r.status].n += 1;
+          if (r.kst_date === today) by[r.status].today_n += 1;
         }
         return { rows: Object.values(by) };
       }

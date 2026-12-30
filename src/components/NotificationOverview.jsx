@@ -28,10 +28,11 @@ function formatDateTime(value) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? '기록 없음' : KST_DATE_TIME.format(date);
 }
-function recentSummary(recent, days) {
+function recentSummary(recent, days, isConsoleAuto) {
   if (recent?.state === 'unavailable') return '최근 처리 결과를 불러올 수 없음';
   const counts = recent?.counts || {};
-  if (!counts.total) return `최근 ${days}일 기록 없음`;
+  if (isConsoleAuto) return `한국시간 최근 ${days}일 · 프로그램 처리 ${counts.total || 0}건`;
+  if (!counts.total) return `한국시간 최근 ${days}일 기록 없음`;
   const parts = [
     `총 ${counts.total}건`,
     `수신 확인 ${counts.received || 0}건`,
@@ -41,7 +42,7 @@ function recentSummary(recent, days) {
   if (counts.failed) parts.push(`실패 ${counts.failed}건`);
   if (counts.dry_run) parts.push(`시험 ${counts.dry_run}건`);
   if (counts.other) parts.push(`상태 확인 필요 ${counts.other}건`);
-  return `최근 ${days}일 · ${parts.join(' · ')}`;
+  return `한국시간 최근 ${days}일 · ${parts.join(' · ')}`;
 }
 
 function notificationCatalogWarning(catalogStatus) {
@@ -81,6 +82,8 @@ function OverviewItem({ item, days, expanded, onToggle, onJump = null, shortPhon
   const rawChannel = notificationChannelPresentation(item.configuration?.channel);
   const chBadge = notificationChannelBadge(item.configuration?.channel);
   const recentTotal = item.recent?.state === 'unavailable' ? null : Number(item.recent?.counts?.total || 0);
+  const isConsoleAuto = item.console_template_id != null;
+  const hasRecentCount = item.id !== 'console_disabled_recent';
   const triggerText = item.trigger ? text(item.trigger) : '';
   return (
     <article
@@ -102,9 +105,9 @@ function OverviewItem({ item, days, expanded, onToggle, onJump = null, shortPhon
             <span className={`notification-overview-badge notification-overview-badge--${state.key}`}>
               {state.label}
             </span>
-            {recentTotal !== null && (
-              <span className={`notification-overview-meta-chip${recentTotal > 0 ? ' is-active' : ' is-zero'}`}>
-                {recentTotal > 0 ? `7일 ${recentTotal}건` : '7일 0건'}
+            {hasRecentCount && (
+              <span className={`notification-overview-meta-chip${recentTotal === null ? '' : recentTotal > 0 ? ' is-active' : ' is-zero'}`}>
+                {recentTotal === null ? `${days}일 확인 불가` : `${days}일 ${recentTotal}건 ${isConsoleAuto ? '처리' : '기록'}`}
               </span>
             )}
           </div>
@@ -141,7 +144,7 @@ function OverviewItem({ item, days, expanded, onToggle, onJump = null, shortPhon
         <div className="notification-overview-details" id={detailsId}>
           <dl>
             <div><dt>언제 보내나</dt><dd>{text(item.trigger)}</dd></div>
-            <div><dt>최근 결과</dt><dd>{recentSummary(item.recent, days)}</dd></div>
+            {hasRecentCount && <div><dt>최근 결과</dt><dd>{recentSummary(item.recent, days, isConsoleAuto)}</dd></div>}
             <div><dt>발송 시간</dt><dd>{text(item.timing)}</dd></div>
             <div><dt>보내는 방법</dt><dd>{rawChannel}</dd></div>
             <div><dt>확인 시각</dt><dd>{formatDateTime(item.checked_at)}</dd></div>

@@ -51,6 +51,15 @@ const codeOf = message => {
   return /^\d{4}$/.test(code) ? code : null;
 };
 
+// 같은 원본·대체 묶음에는 발송 기록과 7일 집계에서 동일한 최종 판정을 적용한다.
+export function entryStatus({ orig, final, replaced }, nowMs, failedGroupIds) {
+  const groupId = final.groupId || orig.groupId;
+  return classifyStatus(final, {
+    nowMs, replacementPossible: !replaced && isKakaoType(orig.type) && orig.kakaoOptions?.disableSms !== true,
+    groupFailed: Boolean(groupId && failedGroupIds?.has(groupId)),
+  });
+}
+
 export function classifyStatus(message, { nowMs = Date.now(), replacementPossible = false, groupFailed = false } = {}) {
   const code = codeOf(message);
   // 그룹이 FAILED 이고 나간 건수(sentTotal)가 0이면 메시지 코드가 비었거나 대기·발송중이어도 실패로 본다(2026-11-18). 성공(4000)은 그대로.
@@ -123,7 +132,7 @@ export function collapseReplacements(messages = []) {
   }
   const entries = [];
   for (const list of byKey.values()) {
-    list.sort((a, b) => Date.parse(a.dateCreated || '') - Date.parse(b.dateCreated || ''));
+    list.sort((a, b) => Date.parse(a.dateCreated || '') - Date.parse(b.dateCreated || '') || Number(Boolean(a.replacement)) - Number(Boolean(b.replacement)));
     const local = [];
     for (const message of list) {
       if (message.replacement && local.length) {
@@ -264,13 +273,12 @@ export function buildItems(messages, dbRows = [], { nowMs = Date.now(), groupSou
     const { orig, final, replaced } = entry;
     const dbRow = findDbRow(index, final) || (replaced ? findDbRow(index, orig) : null);
     const source = sourceOf(groupSources, final.groupId || orig.groupId);
-    const replacementPossible = !replaced && isKakaoType(orig.type) && orig.kakaoOptions?.disableSms !== true;
     const groupId = final.groupId || orig.groupId;
     const isManual = Boolean(groupId && manualGroupIds?.has(groupId));
     const isProgram = Boolean(dbRow || (groupId && programGroupIds?.has(groupId)));
     const originLabel = isManual ? '보내기 화면' : (isProgram ? SENDERS.program : '');
     const kind = classifyAudience(entry, dbRow, source, { originLabel });
-    const state = classifyStatus(final, { nowMs, replacementPossible, groupFailed: Boolean(groupId && failedGroupIds?.has(groupId)) });
+    const state = entryStatus(entry, nowMs, failedGroupIds);
     const senderLabel = isManual ? '보내기 화면'
       : isProgram ? SENDERS.program : (externalSender(entry, source) || SOURCE_NAMES[source] || SENDERS.unknown);
     const replacedReason = replaced ? (safeText(orig.reason || null) || (codeOf(orig) ? classifyStatus(orig).status_label : null)) : null;
@@ -280,7 +288,7 @@ export function buildItems(messages, dbRows = [], { nowMs = Date.now(), groupSou
     const disableSms = orig.kakaoOptions?.disableSms;
     const logs = (final.log?.length ? final.log : orig.log) || [];
     return {
-      message_id: final.messageId, group_id: final.groupId || null, created_at: orig.dateCreated || null,
+      message_id: final.messageId, original_message_id: replaced ? orig.messageId : null, group_id: groupId || null, created_at: orig.dateCreated || null,
       audience: kind.audience, category: kind.category,
       recipient_name: kind.name ? safeText(kind.name) : null,
       to: maskCustomerPhone(final.to) || '', from: maskCustomerPhone(final.from) || '',
@@ -288,7 +296,7 @@ export function buildItems(messages, dbRows = [], { nowMs = Date.now(), groupSou
       replaced_from: replaced ? orig.type : null,
       ...state,
       source,
-      status_text: statusText(state, state.status_code, replaced),
+      status_text: statusText(state, state.status_code, replaced || final.replacement === true),
       sender_label: senderLabel, replaced_reason: replacedReason,
       reason: safeText(final.reason || null),
       network_name: nullable(final.networkName), country: nullable(final.country),
@@ -314,7 +322,7 @@ export function countItems(items) {
     for (const key of ['all', item.audience]) {
       counts[key].total += 1;
       counts[key][item.status] += 1;
-      if (item.replaced_from) counts[key].replaced += 1;
+      if (item.replacement) counts[key].replaced += 1;
     }
   }
   return counts;
@@ -322,7 +330,11 @@ export function countItems(items) {
 
 export function countTypes(items) {
   const map = new Map();
-  for (const item of items) map.set(item.type, (map.get(item.type) || 0) + 1);
+  for (const item of items) {
+    for (const type of new Set([item.type, item.replaced_from].filter(Boolean))) {
+      map.set(type, (map.get(type) || 0) + 1);
+    }
+  }
   return [...map.entries()].map(([type, count]) => ({ type, count })).sort((a, b) => b.count - a.count || a.type.localeCompare(b.type));
 }
 
@@ -339,20 +351,23 @@ export function buildGroups(items) {
     const key = item.group_id || item.message_id;
     if (!map.has(key)) {
       map.set(key, {
-        group_id: item.group_id, created_at: item.created_at, audience: item.audience, category: item.category,
+        group_id: item.group_id, created_at: item.created_at, audience: item.audience, audiences: [], category: item.category,
         type_label: item.type_label, total: 0, success: 0, pending: 0, failed: 0, recipients_preview: [],
         updated_at: item.updated_at || item.created_at, sent_at: null, completed_at: null, status: null, status_label: null,
-        source: item.source || null, types: [], sent_total: 0, registered_failed: 0, replacement: 0, refund: 0,
-        is_refunded: false, last_log: null,
+        source: item.source || null, types: [], sent_total: null, registered_failed: null, replacement: 0, refund: null,
+        is_refunded: false, last_log: null, inferred: true,
       });
     }
     const group = map.get(key);
     group.total += 1;
-    group.sent_total += 1;
     group[item.status] += 1;
     if (item.replacement) group.replacement += 1;
-    const typeKeyName = String(item.type || '').toUpperCase().startsWith('BMS') ? 'BMS' : item.type;
-    if (typeKeyName && !group.types.includes(typeKeyName)) group.types.push(typeKeyName);
+    if (item.audience && !group.audiences.includes(item.audience)) group.audiences.push(item.audience);
+    group.audience = group.audiences.length > 1 ? 'mixed' : group.audiences[0] || null;
+    for (const type of [item.replaced_from, item.type]) {
+      const typeKeyName = String(type || '').toUpperCase().startsWith('BMS') ? 'BMS' : type;
+      if (typeKeyName && !group.types.includes(typeKeyName)) group.types.push(typeKeyName);
+    }
     const label = item.recipient_name || item.to;
     if (label && group.recipients_preview.length < 3 && !group.recipients_preview.includes(label)) group.recipients_preview.push(label);
   }
@@ -381,10 +396,10 @@ export function hasSolapiCredentials() {
 }
 
 // ---------- 쏠라피 조회 (그날 KST, 최대 3쪽) ----------
-export async function fetchSolapiDay(date, { fetchImpl = fetch, nowMs = Date.now() } = {}) {
+export async function fetchSolapiDay(date, { fetchImpl = fetch, nowMs = Date.now(), fresh = false } = {}) {
   const hit = CACHE.get(date);
-  if (hit && nowMs - hit.at >= 0 && nowMs - hit.at < CACHE_TTL_MS) return hit.value;
-  if (fetchImpl === fetch && IN_FLIGHT.has(date)) return IN_FLIGHT.get(date);
+  if (!fresh && hit && nowMs - hit.at >= 0 && nowMs - hit.at < CACHE_TTL_MS) return hit.value;
+  if (!fresh && fetchImpl === fetch && IN_FLIGHT.has(date)) return IN_FLIGHT.get(date);
   const work = (async () => {
     const start = Date.parse(`${date}T00:00:00+09:00`);
     const messages = [];
@@ -401,16 +416,18 @@ export async function fetchSolapiDay(date, { fetchImpl = fetch, nowMs = Date.now
       if (!response.ok || !payload?.messageList || typeof payload.messageList !== 'object') {
         throw new Error(`Solapi message lookup failed: HTTP ${response.status}`);
       }
-      for (const message of Object.values(payload.messageList)) {
-        const at = Date.parse(message.dateCreated || '');
-        if (at >= start && at < start + DAY_MS) messages.push(slimMessage(message));
+      for (const [key, message] of Object.entries(payload.messageList)) {
+        const at = Date.parse(message?.dateCreated || '');
+        const messageId = message?.messageId || (!Array.isArray(payload.messageList) && key);
+        if (!messageId || !Number.isFinite(at)) { partial = true; continue; }
+        if (at >= start && at < start + DAY_MS) messages.push(slimMessage({ ...message, messageId }));
       }
       startKey = payload.nextKey || null;
       if (!startKey) break;
       if (page === 2) partial = true;
     }
-    const value = { messages, partial };
-    CACHE.set(date, { at: nowMs, value });
+    const value = { messages, partial, checked_at: new Date(nowMs).toISOString() };
+    if (!CACHE.has(date) || nowMs >= CACHE.get(date).at) CACHE.set(date, { at: nowMs, value });
     while (CACHE.size > CACHE_MAX_DATES) CACHE.delete(CACHE.keys().next().value);
     return value;
   })();

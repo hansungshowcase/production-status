@@ -52,6 +52,7 @@
 }
 
 .staff-sms__date button,
+.staff-sms__open-log,
 .staff-sms__people button {
   min-height: 26px;
   border: 1px solid #dfe3e8;
@@ -63,7 +64,8 @@
   transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
-.staff-sms__date button {
+.staff-sms__date button,
+.staff-sms__open-log {
   min-height: 30px;
   height: 30px;
   padding: 0 10px;
@@ -78,7 +80,8 @@
   line-height: 1;
 }
 
-.staff-sms__date button:hover:not(:disabled) { background: #f2f4f6; }
+.staff-sms__date button:hover:not(:disabled),
+.staff-sms__open-log:hover { background: #f2f4f6; }
 .staff-sms__date button:disabled {
   color: #b0b8c1;
   cursor: default;
@@ -163,6 +166,7 @@
 }
 
 .staff-sms__date button:focus-visible,
+.staff-sms__open-log:focus-visible,
 .staff-sms__date input:focus-visible,
 .staff-sms__people button:focus-visible {
   outline: 3px solid var(--blue);
@@ -383,6 +387,7 @@
 @media (max-width: 768px) {
   .staff-sms__date input,
   .staff-sms__date button,
+  .staff-sms__open-log,
   .staff-sms__people button { min-height: var(--control-min-height); }
 }
 

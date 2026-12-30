@@ -23,7 +23,10 @@ test('문자 발송내역은 인증 없이 여는 지연 로딩 경로로 연결
 // 등록된 직원 이름 (끝 4자리) 버튼을 누르면 그날 그 사람 문자, [전체보기]는 그날 전체를 발송 순서(먼저 보낸 것 위)로.
 test('직원 문자 발송내역에는 안내 문구·요약 칸·선택칸·쪽 넘김이 없다', () => {
   const both = pageSource + staffSource;
-  assert.match(pageSource, /<StaffSmsPanel active=\{state\.menu === 'staff'\} \/>/);
+  assert.match(pageSource, /<StaffSmsPanel active=\{state\.menu === 'staff'\}[^>]*\bonOpenLog=/);
+  assert.match(staffSource, /직원 생산·분체 알림 이력/);
+  assert.match(staffSource, /onOpenLog\(date\)/);
+  assert.match(staffSource, /직원 쏠라피 전체 내역/);
   assert.doesNotMatch(both, /실제 수신 여부와는 다릅니다/);
   for (const label of ['조회 기록', '발송 요청 완료', '요청 실패', '수신 완료', '전달 실패', '확인 중·미확인']) {
     assert.doesNotMatch(both, new RegExp(`<span>${label}</span>`));

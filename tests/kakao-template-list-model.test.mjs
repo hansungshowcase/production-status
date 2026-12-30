@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  defaultStatusFilter, filterTemplates, statusCounts, statusPills, usageCount, usageBadge, availableActions,
+  ataLightState, templateDeliveryStats, usageSuccess, defaultStatusFilter, filterTemplates, statusCounts, statusPills, usageCount, usageBadge, availableActions,
   deleteDecision, deleteConfirmed, formatDate, isValidRename, kakaoTemplatePage, splitVariables,
 } from '../src/components/smsconsole/templateListModel.js';
 
@@ -186,4 +186,33 @@ test('알림톡 대상·종류 순서: 보낸 묶음 > 표 > 새 표 > 없음, �
 test('읽기 전용 구역 대상 나누기: 순서 유지', () => {
   const rows = [{ id: 'a', audience: '직원' }, { id: 'b', audience: '고객' }, { id: 'c', audience: '고객' }];
   assert.deepEqual(readOnlyAudienceSections(rows).map((s) => [s.group, s.items.map((i) => i.id)]), [['고객 전용', ['b', 'c']], ['직원 전용', ['a']]]);
+});
+
+test('같은 분류의 LMS 실적을 미사용 알림톡에 더하지 않고 처리 규칙과 프로그램 설정을 따로 확인한다', () => {
+  const item = { id: 'KA01TP260708084934111VLwWvP3SNic', status: 'APPROVED' };
+  const usage = { configured: true, by_template: {} };
+  const opt = { usage, cardExtras: { count7: 18 } };
+  assert.equal(ataLightState(item, opt).active, false);
+  assert.equal(ataLightState({ ...item, program_use: true, program_active: false }, opt).active, false);
+  assert.equal(ataLightState({ ...item, program_use: true, program_active: true }, { ...opt, linkedCount: 1 }).active, true);
+  assert.equal(ataLightState(item, { ...opt, linkedCount: 1, activeLinkedCount: 1 }).active, true);
+  usage.by_template[item.id] = { count: 9, success: 0, pending: 9 };
+  assert.equal(usageSuccess(usage, item.id), 0);
+  assert.equal(ataLightState(item, opt).label, '결과 대기');
+});
+
+test('오늘·7일 실적은 정확한 ID만 집계하고 이전 날짜·부분 조회·조회 실패는 0건으로 표시하지 않는다', () => {
+  const now = Date.parse('2026-12-30T11:00:00+09:00');
+  const usage = { configured: true, by_template: { X: { count: 43, success: 39, failed: 4, replaced: 5, replaced_success: 1 } } };
+  const log = { configured: true, date: '2026-12-30', template_counts: { X: { success: 12, staff_success: 1, customer_success: 11 } } };
+  const stats = templateDeliveryStats(usage, log, 'X', now);
+  assert.deepEqual([stats.day.success, stats.week.success, stats.week.total, stats.week.failed], [12, 39, 43, 4]);
+  assert.equal(templateDeliveryStats(usage, log, 'Y', now).day.success, 0);
+  assert.equal(templateDeliveryStats(usage, { ...log, date: '2026-12-29' }, 'X', now).day, null);
+  for (const flag of [{ configured: false }, { partial: true }, { stale: true }]) {
+    const unavailable = templateDeliveryStats({ ...usage, ...flag }, { ...log, ...flag }, 'X', now);
+    assert.equal(unavailable.week, null);
+    assert.equal(unavailable.day, null);
+    assert.equal(deleteDecision({ id: 'Y' }, { ...usage, ...flag }).allowed, false);
+  }
 });

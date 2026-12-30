@@ -40,4 +40,7 @@ test('읽기 전용: 재발송·문의 버튼 없음', () => {
 test('대체발송 타입 표기가 겹치지 않고, 목록에 없는 그룹은 이유를 보여 준다', () => {
   assert.match(jsx, /item\.replaced_from && !String\(typeLabel\)\.includes\('→'\)/);
   assert.match(jsx, /이 날짜 요청 목록에 없는 그룹입니다/);
+  assert.match(jsx, /item\.disable_sms === true \? '불가' : item\.disable_sms === false \? '허용' : '-'/);
+  assert.match(jsx, /label="알림톡 템플릿 ID" value=\{item\.template_id\}/);
+  assert.match(jsx, /label="원본 메시지아이디" value=\{item\.original_message_id\}/);
 });

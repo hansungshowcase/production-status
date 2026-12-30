@@ -97,6 +97,11 @@ test('상태 표시와 오래된 응답 무시', () => {
   assert.match(src, /불러오는 중/);
   assert.match(src, /다시 불러오기/);
   assert.match(src, /조회된 내역이 없습니다/);
+  assert.match(src, /response\?\.key === requestKey \? response : null/);
+  assert.match(src, /setDate\(preset\.date \|\| todayKst\(\)\)/);
+  assert.match(src, /조회 결과/);
+  assert.match(src, /pagination\.total_items/);
+  assert.match(src, /data\.filtered_counts\.success/);
 });
 
 test('스타일은 44px 이상 조작 영역과 769px 이상/768px 이하 구분, 글자 넘침 방지', () => {

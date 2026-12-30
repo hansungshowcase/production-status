@@ -75,6 +75,10 @@ export default function SmsHistoryPage() {
     setLogPreset({ key: Date.now(), view: 'messages', filters: { template_id: templateId } });
     writeState({ aud: 'all', ch: 'all', tpl: '', mode: '', menu: 'log' }, false);
   }, [writeState]);
+  const openHistory = useCallback(({ status, ...patch } = {}, date = '') => {
+    setLogPreset({ key: Date.now(), view: 'messages', date, filters: status ? { status } : {} });
+    selectMenu('log', patch);
+  }, [selectMenu]);
 
   return (
     <div className="sms-history-page">
@@ -134,7 +138,7 @@ export default function SmsHistoryPage() {
                   <SmsTemplateList
                     active={state.menu === 'templates' && tplKind === 'sms'}
                     onSendText={id => selectMenu('send', { text: id })}
-                    onOpenLog={patch => selectMenu('log', patch)}
+                    onOpenLog={openHistory}
                     openNew={oldSmsNew}
                     ataPreset={oldSmsNew ? (searchParams.get('ata') || '') : ''}
                     editPreset={oldSmsNew ? (searchParams.get('sedit') || '') : ''}
@@ -152,7 +156,7 @@ export default function SmsHistoryPage() {
                     onSend={id => selectMenu('send', { template: id })}
                     onSendText={id => selectMenu('send', { text: id })}
                     onOpenLog={openLog}
-                    onOpenChannelLog={patch => selectMenu('log', patch)}
+                    onOpenChannelLog={openHistory}
                   />
                 </div>
               )}
@@ -209,7 +213,7 @@ export default function SmsHistoryPage() {
                 role="tabpanel"
                 aria-labelledby="sms-history-customer-tab-history"
               >
-                <CustomerSmsPanel />
+                <CustomerSmsPanel onOpenLog={date => openHistory({ aud: 'customer' }, date)} />
               </section>
             </div>
           </div>
@@ -262,7 +266,7 @@ export default function SmsHistoryPage() {
             aria-labelledby="sms-history-tab-history"
             data-sms-panel="history"
           >
-            <StaffSmsPanel active={state.menu === 'staff'} />
+            <StaffSmsPanel active={state.menu === 'staff'} onOpenLog={date => openHistory({ aud: 'staff' }, date)} />
           </section>
         </div>
         </div>

@@ -371,6 +371,11 @@ test('최근 기록과 카탈로그 발견은 읽기 전용 SELECT만 수행하�
   }
   assert.equal(available.log_status.state, 'available');
   assert.equal(available.recent_period.days, 7);
+  assert.equal(available.recent_period.from, '2026-10-08T15:00:00.000Z');
+  assert.equal(available.recent_period.to, NOW.toISOString());
+  const recentQuery = calls.find(call => !call.sql.includes('DISTINCT ON'));
+  assert.match(recentQuery.sql, /created_at >= \? AND created_at <= \?/);
+  assert.deepEqual(recentQuery.args.slice(0, 2), [available.recent_period.from, available.recent_period.to]);
 
   const unavailable = await loadNotificationOverview({
     async execute() { throw new Error('db unavailable'); },
@@ -422,10 +427,56 @@ test('콘솔에서 켜 둔 고객용 자동 문구를 고객 그룹 끝에 붙�
   assert.equal(added.name, 'SNS 설비+2');
   assert.equal(added.policy.status, 'active');
   assert.equal(added.configuration.channel, '문자');
-  assert.match(added.timing, /오늘 2건/);
+  assert.match(added.timing, /오늘 2건 처리 \(프로그램 기록\)/);
+  assert.equal(added.sent_today, 2);
   assert.equal(added.recent.counts.total, 5);
   assert.equal(customer.length, 6);
   assert.equal(result.groups.find(group => group.id === 'internal').items.length, 11);
+});
+
+test('콘솔 발송 집계는 한국시간 오늘을 포함해 7일만 합산하고 이관한 발송은 제외한다', async () => {
+  const now = new Date('2026-12-31T15:00:00.000Z'); // 한국시간 2027-01-01 00:00
+  const calls = [];
+  const templates = [{ id: 23, name: '문구', auto_kind: 'ship_plus_days' }];
+  const result = await loadNotificationOverview({
+    async execute(query) {
+      calls.push(query);
+      if (query.sql.includes('FROM sms_text_templates') && !query.sql.includes('t.auto_enabled')) return { rows: templates };
+      if (query.sql.includes('SELECT template_id, COUNT(*)')) return { rows: [{ template_id: 23, d7: '9', today: '3' }] };
+      return { rows: [] };
+    },
+  }, readyEnv(), now);
+  const countQuery = calls.find(call => call.sql.includes('SELECT template_id, COUNT(*)'));
+  assert.match(countQuery.sql, /UNION ALL/);
+  for (const table of ['sms_auto_sends', 'sms_event_sends']) {
+    assert.match(countQuery.sql, new RegExp(`${table} WHERE status = 'sent' AND kst_date >= \\? AND kst_date <= \\? AND COALESCE\\(reason, ''\\) <> 'make_migrated'`));
+  }
+  assert.deepEqual(countQuery.args, ['2027-01-01', '2026-12-26', '2027-01-01', '2026-12-26', '2027-01-01']);
+  assert.equal(result.recent_period.from, '2026-12-25T15:00:00.000Z');
+  const item = result.groups[0].items.find(item => item.console_template_id === 23);
+  assert.equal(item.recent.counts.total, 9);
+  assert.equal(item.sent_today, 3);
+});
+
+test('콘솔 집계 조회 오류일 때 등록된 문구를 보존하고 0건으로 표시하지 않는다', async () => {
+  const templates = [{ id: 23, name: '문구', auto_kind: 'ship_plus_days' }];
+  const makeDb = fail => ({
+    async execute(query) {
+      if (query.sql.includes('FROM sms_text_templates')) return { rows: templates };
+      if (fail) throw new Error('count unavailable');
+      return { rows: [] };
+    },
+  });
+  const [unknown] = await loadConsoleAutoItems(makeDb(true), NOW, NOW.toISOString());
+  assert.equal(unknown.name, '문구');
+  assert.equal(unknown.sent_today, null);
+  assert.equal(unknown.recent.state, 'unavailable');
+  assert.match(unknown.timing, /오늘 처리 건수 확인 불가/);
+  assert.doesNotMatch(unknown.timing, /오늘 0건/);
+  const [zero] = await loadConsoleAutoItems(makeDb(false), NOW, NOW.toISOString());
+  assert.equal(zero.sent_today, 0);
+  assert.equal(zero.recent.state, 'empty');
+  assert.match(zero.timing, /오늘 0건 처리/);
 });
 
 test('콘솔 자동 문구 현황에 배송 주소 지역 제한을 표시한다', async () => {

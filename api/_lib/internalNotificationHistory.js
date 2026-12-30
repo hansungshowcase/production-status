@@ -159,6 +159,7 @@ export function serializeInternalNotification(row) {
       || MEMBER_NAMES_BY_MASKED_PHONE[phone]
       || '수신자',
     phone,
+    channel: row?.channel || null,
     status: PUBLIC_STATUSES.has(row?.status) ? row.status : 'failed',
     subject: row?.message_subject || '',
     text: row?.message_text || null,

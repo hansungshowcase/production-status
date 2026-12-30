@@ -60,7 +60,15 @@ function fakeDb({ template = {}, orders = [], optouts = [], beforeInsert } = {})
       if (t.startsWith('SELECT COUNT(*) AS n FROM sms_auto_sends WHERE kst_date')) return { rows: [{ n: state.sends.filter(r => r.kst_date === args[0]).length }] };
       if (t.startsWith('SELECT status, COUNT(*) AS n')) {
         const by = {};
-        for (const r of state.sends.filter(x => x.template_id === args[0] && !(t.includes("<> 'make_migrated'") && x.reason === 'make_migrated'))) { by[r.status] = by[r.status] || { status: r.status, n: 0, last: '' }; by[r.status].n += 1; if (r.kst_date > by[r.status].last) by[r.status].last = r.kst_date; }
+        const recent = t.includes('AS today_n');
+        const [today, templateId, start, end] = recent ? args : [null, args[0], null, null];
+        for (const r of state.sends.filter(x => x.template_id === templateId && x.reason !== 'make_migrated'
+          && (!recent || (['sent', 'failed'].includes(x.status) && x.kst_date >= start && x.kst_date <= end)))) {
+          by[r.status] ||= { status: r.status, n: 0, today_n: 0, last: '' };
+          by[r.status].n += 1;
+          if (r.kst_date === today) by[r.status].today_n += 1;
+          if (r.kst_date > by[r.status].last) by[r.status].last = r.kst_date;
+        }
         return { rows: Object.values(by) };
       }
       if (t.startsWith("SELECT COUNT(*) AS n FROM sms_auto_sends WHERE template_id = ? AND status = 'sent'")) return { rows: [{ n: state.sends.filter(r => r.template_id === args[0] && r.status === 'sent' && r.kst_date >= args[1]).length }] };
@@ -430,7 +438,7 @@ test('process_completed_plus_days: 설비작업 완료일(KST)+3일=오늘(11-20
         return { rows: [{ id: 30, name: '블로그 설비완료+3', body: '리뷰 안내', image: null, images: null, auto_kind: KIND_DONE, auto_days: 3, auto_step: '설비작업', auto_enabled: true, auto_ata_template: 'BMS_FREE', auto_bms: JSON.stringify({ pfId: 'PF1', from: '0212345678', buttons: [{ name: '보기', link: 'https://a.kr' }] }), auto_enabled_at: '2026-11-19T00:00:00Z', auto_send_time: '12:00', auto_audience: 'customer', auto_staff: null, auto_msg_type: 'info' }] };
       }
       if (t.startsWith('SELECT status, COUNT(*) AS n, MAX(kst_date)')) return { rows: [] };
-      if (t.startsWith('SELECT status, COUNT(*) AS n FROM sms_event_sends')) return { rows: [] };
+      if (t.startsWith('SELECT status, COUNT(*) AS n, COUNT(*) FILTER') && t.includes('FROM sms_event_sends')) return { rows: [] };
       if (t.startsWith('SELECT phone_hash FROM sms_optouts')) return { rows: [] };
       if (t.startsWith('SELECT dedupe_key FROM sms_event_sends')) return { rows: [] };
       if (t.includes('FROM processes p JOIN orders o')) return { rows: [{ id: 1, phone: '010-1111-0001', client_name: '김철수', completed_at: '2026-11-16T15:00:00.000Z', target_at: '2026-11-16T15:00:00.000Z' }] };

@@ -56,6 +56,7 @@ export async function fetchSolapiGroupsDay(date, { fetchImpl = fetch, nowMs = Da
   const work = (async () => {
     const start = Date.parse(`${date}T00:00:00+09:00`);
     const groups = [];
+    const seen = new Set();
     let startKey = null;
     let partial = false;
     for (let page = 0; page < 3; page += 1) {
@@ -71,7 +72,10 @@ export async function fetchSolapiGroupsDay(date, { fetchImpl = fetch, nowMs = Da
       }
       for (const group of Object.values(payload.groupList)) {
         const at = Date.parse(group.dateCreated || '');
-        if (at >= start && at < start + DAY_MS) groups.push(slimGroup(group));
+        if (at >= start && at < start + DAY_MS && group.groupId && !seen.has(group.groupId)) {
+          seen.add(group.groupId);
+          groups.push(slimGroup(group));
+        }
       }
       startKey = payload.nextKey || null;
       if (!startKey) break;
@@ -122,15 +126,19 @@ export function buildGroupRows(slimGroups = [], items = []) {
     const category = categories.size
       ? [...categories.entries()].sort((a, b) => b[1] - a[1])[0][0] : null;
     const c = g.count || {};
+    const groupFailed = String(g.status).toUpperCase() === 'FAILED' && c.sentTotal === 0;
+    const reportedFailed = (c.sentFailed || 0) + (c.registeredFailed || 0);
+    // 메시지 상태 판정과 같은 기준: 요청 전체가 실패하고 발송 건수가 없으면 접수 건수도 실패다.
+    const failed = groupFailed ? Math.max(reportedFailed, (c.total || 0) - (c.sentSuccess || 0)) : reportedFailed;
     return {
       group_id: g.groupId, created_at: g.dateCreated, updated_at: g.dateUpdated, sent_at: g.dateSent,
       completed_at: g.dateCompleted, status: g.status, status_label: groupStatusLabel(g.status),
       source: groupSource(g.appId), types, total: c.total || 0, registered_failed: c.registeredFailed || 0,
       sent_total: c.sentTotal || 0, success: c.sentSuccess || 0,
-      failed: (c.sentFailed || 0) + (c.registeredFailed || 0), pending: c.sentPending || 0,
+      failed, pending: groupFailed ? 0 : c.sentPending || 0,
       replacement: c.sentReplacement || 0, refund: c.refund || 0, is_refunded: g.isRefunded === true,
       last_log: g.log ? { at: g.log.createAt, message: safeText(g.log.message) } : null,
-      audience, category, recipients_preview: preview,
+      audience, audiences: [...audiences], category, recipients_preview: preview,
     };
   });
   return rows.sort((a, b) => Date.parse(b.created_at || '') - Date.parse(a.created_at || ''));

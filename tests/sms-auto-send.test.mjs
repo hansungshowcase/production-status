@@ -50,7 +50,15 @@ function fakeDb({ template = {}, orders = [], optouts = [], beforeInsert } = {})
       if (t.startsWith('SELECT COUNT(*) AS n FROM sms_auto_sends WHERE kst_date')) return { rows: [{ n: state.sends.filter(r => r.kst_date === args[0]).length }] };
       if (t.startsWith('SELECT status, COUNT(*) AS n')) {
         const by = {};
-        for (const r of state.sends.filter(x => x.template_id === args[0])) { by[r.status] = by[r.status] || { status: r.status, n: 0, last: '' }; by[r.status].n += 1; if (r.kst_date > by[r.status].last) by[r.status].last = r.kst_date; }
+        const recent = t.includes('AS today_n');
+        const [today, templateId, start, end] = recent ? args : [null, args[0], null, null];
+        for (const r of state.sends.filter(x => x.template_id === templateId && x.reason !== 'make_migrated'
+          && (!recent || (['sent', 'failed'].includes(x.status) && x.kst_date >= start && x.kst_date <= end)))) {
+          by[r.status] ||= { status: r.status, n: 0, today_n: 0, last: '' };
+          by[r.status].n += 1;
+          if (r.kst_date === today) by[r.status].today_n += 1;
+          if (r.kst_date > by[r.status].last) by[r.status].last = r.kst_date;
+        }
         return { rows: Object.values(by) };
       }
       if (t.startsWith("SELECT COUNT(*) AS n FROM sms_auto_sends WHERE template_id = ? AND status = 'sent'")) return { rows: [{ n: state.sends.filter(r => r.template_id === args[0] && r.status === 'sent' && r.kst_date >= args[1]).length }] };
@@ -324,6 +332,27 @@ test('켜기: (광고)·080 검사로 거절, dry_run 은 대상·통 수·비�
   const added = await optoutAdd({ phone: '010-3333-4444' }, { db });
   assert.equal(added.status, 201);
   assert.equal((await autoStatus(db, { id: 7, nowMs: NOW, env: ENV })).body.today_targets, 0);
+});
+
+test('autoStatus: KST 오늘 포함 7일, 이관 기록 제외, 남은 대상과 오늘 처리 건수는 별개', async () => {
+  const db = setup();
+  db.state.sends = [
+    ['2026-11-13', 'sent'], ['2026-11-14', 'sent'], ['2026-11-20', 'sent'], ['2026-11-20', 'sent'],
+    ['2026-11-21', 'sent'], ['2026-11-20', 'sent', 'make_migrated'], ['2026-11-17', 'sent', 'make_migrated'],
+    ['2026-11-13', 'failed'], ['2026-11-14', 'failed'], ['2026-11-20', 'failed'], ['2026-11-21', 'failed'],
+    ['2026-11-20', 'failed', 'make_migrated'], ['2026-11-20', 'uncertain'], ['2026-11-20', 'claimed'],
+  ].map(([kst_date, status, reason], index) => ({ id: index + 1, template_id: 7, kst_date, status, reason, round: 1 }));
+  const { body } = await autoStatus(db, { id: 7, nowMs: NIGHT, env: ENV }); // UTC 11/19, KST 11/20
+  assert.equal(body.today_targets, 0);
+  assert.equal(body.sent_today, 2);
+  assert.equal(body.sent_7d, 3);
+  assert.equal(body.failed_7d, 2);
+  assert.equal(body.sent_total, 5);
+  assert.equal(body.failed_total, 4);
+  assert.equal(body.uncertain_total, 2);
+  const query = db.state.sql.filter(s => s.includes('FROM sms_auto_sends') && s.includes('AS today_n'));
+  assert.equal(query.length, 1);
+  assert.match(query[0], /kst_date >= \? AND kst_date <= \? AND COALESCE\(reason, ''\) <> 'make_migrated'/);
 });
 
 test('문구 저장: 사진 여러 장·자동 발송 칸, 켜진 문구의 본문·사진을 고치면 꺼진다, 기존 사진 1장 문구 호환', async () => {

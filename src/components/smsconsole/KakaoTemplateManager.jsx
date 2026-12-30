@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { clearSmsConsoleClientCache, fetchSmsConsole, postSmsConsole } from '../../api/smsConsole.js';
+import { fetchSmsConsole, postSmsConsole } from '../../api/smsConsole.js';
 import KakaoTemplatePreview from './KakaoTemplatePreview.jsx';
 import KakaoTemplateForm from './KakaoTemplateForm.jsx';
 import SmsModal from './SmsModal.jsx';
@@ -13,7 +13,7 @@ import {
 } from './smsTemplateListModel.js';
 import { SENDERS } from '../../../shared/smsTemplateKinds.js';
 import {
-  BMS_TEMPLATE_ID, KIND_KAKAO, autoConditionLine, autoTargetText, catchupPausedText,
+  BMS_TEMPLATE_ID, KIND_KAKAO, autoConditionLine, autoCountLabel, autoTargetLabel, autoTargetText, catchupPausedText,
   cloneConditionInitial, formInitialFromItem, imageUrlsFromItem, linkedTextEntries, myTextSection, photoBadgeText, previewFill,
 } from './smsTextTemplateFormModel.js';
 import { autoEffective, autoLightClass } from '../../../shared/smsAutoEffective.js';
@@ -21,7 +21,7 @@ import {
   ACTION_LABELS, ataLightState, availableActions, buttonLinksOf, deleteConfirmed, deleteDecision,
   failBadge, formatDate, isValidRename, kakaoTemplatePage, readOnlyAudienceSections,
   readOnlyKakaoItems, statusInfo, statusPills, templateAudienceKind, templateExtras,
-  usageBadge, usageCount, usageFail, usageLastAt, usageSuccess,
+  templateDeliveryStats, usageCount, usageKnown, usageLastAt,
 } from './templateListModel.js';
 import './SmsAutoControls.css';
 import './SmsTemplateList.css';
@@ -31,6 +31,33 @@ const nonMakeExtras = (templateId, sent) => {
   const extra = templateExtras(templateId, sent);
   return extra && extra.sender !== SENDERS.make ? extra : null;
 };
+
+function DeliveryRow({ label, counts, loading, showAudience = false }) {
+  return (
+    <div className="ktm-result-row">
+      <div className="ktm-result-line">
+        <strong>{label}</strong>
+        {counts ? (
+          <>
+            <strong className="ktm-result-success">성공 {counts.success}건</strong>
+            <span className={counts.failed ? 'ktm-result-fail' : ''}>실패 {counts.failed}건</span>
+            <span>대기 {counts.pending}건</span>
+          </>
+        ) : <span>{loading ? '확인 중…' : '확인 못 함'}</span>}
+      </div>
+      {counts && showAudience && counts.success > 0 ? (
+        <span className="ktm-result-sub">
+          성공 건 중 고객 {counts.customer_success}건 · 직원 {counts.staff_success}건{counts.other_success ? ` · 기타 ${counts.other_success}건` : ''}
+        </span>
+      ) : null}
+      {counts?.replaced > 0 ? (
+        <span className="ktm-result-sub">
+          알림톡 성공 {counts.success - counts.replaced_success}건 · 문자 대체 {counts.replaced}건 중 {counts.replaced_success}건 성공
+        </span>
+      ) : null}
+    </div>
+  );
+}
 
 const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
 // 바로 나가는 조건(주문 등록·공정 시작/완료·회원가입)은 단계를 더하면 중복 발송되므로 단계 추가 버튼 제외
@@ -121,6 +148,11 @@ export default function KakaoTemplateManager({
 }) {
   const [tplState, setTplState] = useState({ loading: false, loaded: false, error: null, status: 0, data: null });
   const [usage, setUsage] = useState(null);
+  const [dayLog, setDayLog] = useState();
+  const [autoLoading, setAutoLoading] = useState(true);
+  const [autoError, setAutoError] = useState(false);
+  const autoRequest = useRef(0);
+  const usageRequest = useRef(0);
   const [sent, setSent] = useState(null);
   const [textItems, setTextItems] = useState([]);
   const [autoStatusMap, setAutoStatusMap] = useState({});
@@ -151,27 +183,45 @@ export default function KakaoTemplateManager({
   const userClearedRef = useRef(false);
   const pendingCreatedRef = useRef(null);
 
-  const loadTextItems = useCallback((force = false) => {
-    if (force) clearSmsConsoleClientCache();
-    return fetchSmsConsole('text_templates', {}, { bypassCache: force })
-      .then((res) => {
-        const itemsList = Array.isArray(res?.items) ? res.items : [];
-        setTextItems(itemsList);
-        const parsed = myTextSection(itemsList)?.items || [];
-        const kakaoIds = parsed.filter(isKakaoEntry).map((entry) => entry.id);
-        if (kakaoIds.length) {
-          fetchSmsConsole('auto_status_batch', { ids: kakaoIds.join(',') }, { bypassCache: force })
-            .then((batch) => {
-              if (batch?.statuses && typeof batch.statuses === 'object') {
-                setAutoStatusMap((prev) => ({ ...prev, ...batch.statuses }));
-              }
-            })
-            .catch(() => {});
-        }
-        return itemsList;
-      })
-      .catch(() => []);
+  const loadTextItems = useCallback(async (force = false) => {
+    const request = ++autoRequest.current;
+    setAutoLoading(true);
+    try {
+      const res = await fetchSmsConsole('text_templates', {}, { bypassCache: force });
+      if (!Array.isArray(res?.items)) throw new Error('자동 발송 조건 조회 실패');
+      if (request !== autoRequest.current) return;
+      setTextItems(res.items);
+      const parsed = myTextSection(res.items)?.items || [];
+      const ids = parsed.filter(isKakaoEntry).map(entry => entry.id);
+      const statuses = {};
+      for (let i = 0; i < ids.length; i += 60) {
+        const batch = await fetchSmsConsole('auto_status_batch', { ids: ids.slice(i, i + 60).join(',') }, { bypassCache: force });
+        if (request !== autoRequest.current) return;
+        Object.assign(statuses, batch?.statuses);
+      }
+      setAutoStatusMap(statuses);
+      setAutoError(ids.some(id => !statuses[id]));
+    } catch {
+      if (request !== autoRequest.current) return;
+      setAutoStatusMap({});
+      setAutoError(true);
+    } finally {
+      if (request === autoRequest.current) setAutoLoading(false);
+    }
   }, []);
+
+  const loadUsage = useCallback(async (force = false) => {
+    const request = ++usageRequest.current;
+    const res = await fetchSmsConsole('usage_sent', {}, { bypassCache: force }).catch(() => null);
+    if (request !== usageRequest.current) return;
+    setUsage(res || { configured: false });
+    setSent(usageKnown(res) && Array.isArray(res.groups) ? res.groups : null);
+  }, []);
+
+  const refreshStats = useCallback(() => {
+    loadTextItems(true);
+    loadUsage(true);
+  }, [loadTextItems, loadUsage]);
 
   const loadTemplates = useCallback(async ({ fresh = false } = {}) => {
     setTplState((prev) => ({ ...prev, loading: true, error: null }));
@@ -188,13 +238,8 @@ export default function KakaoTemplateManager({
     startedRef.current = true;
     loadTemplates({ fresh: false });
     loadTextItems(false);
-    fetchSmsConsole('usage_sent')
-      .then((res) => {
-        setUsage(res);
-        setSent(Array.isArray(res?.groups) ? res.groups : null);
-      })
-      .catch(() => {});
-  }, [active, loadTemplates, loadTextItems]);
+    loadUsage(false);
+  }, [active, loadTemplates, loadTextItems, loadUsage]);
 
   // URL에 tpl 이 생기면 BMS/외부 선택을 비운다
   useEffect(() => {
@@ -291,7 +336,7 @@ export default function KakaoTemplateManager({
   // 화면 신호등에서는 거짓 주의/경고 대신 초록 '켜짐'(상한 시 '오늘 상한 완료' 칩)으로 표시한다.
   const displayLightOf = useCallback((entry) => {
     const st = autoStatusMap[entry.id] || null;
-    if (!st && entry.autoEnabled) return { tone: 'on', label: '켜짐', note: '켜짐', capNote: '' };
+    if (!st && entry.autoEnabled) return { tone: 'unknown', label: autoLoading ? '확인 중' : '확인 못 함', note: '', capNote: '' };
     const eff = effOf(entry);
     if (eff.tone === 'part' && !eff.blocked && !st?.catchup_paused) {
       const skip = String(st?.auto_skip_reason || '').trim();
@@ -304,7 +349,7 @@ export default function KakaoTemplateManager({
       }
     }
     return { tone: autoLightClass(eff), label: compactLightLabel(eff), note: eff.text, capNote: '' };
-  }, [effOf, autoStatusMap]);
+  }, [effOf, autoStatusMap, autoLoading]);
 
   // 직접 관리되는 브랜드메시지(자유형) + 연결 알림톡이 목록에 없는 예외 자동 문구
   const managedKakaoEntries = useMemo(() => {
@@ -328,17 +373,17 @@ export default function KakaoTemplateManager({
   );
 
   // 현황판·알약·목록 1:1 일치 기준
-  const isEntryActive = useCallback((entry) => (autoStatusMap[entry.id] ? ['on', 'part'].includes(effOf(entry).tone) : Boolean(entry.autoEnabled)), [autoStatusMap, effOf]);
-  const hasLinkedOn = useCallback((ataId) => {
-    const linkedList = linkedTextEntries(textItems, ataId);
-    return linkedList.some(isEntryActive);
-  }, [textItems, isEntryActive]);
+  const isEntryActive = useCallback((entry) => Boolean(autoStatusMap[entry.id] && ['on', 'part'].includes(effOf(entry).tone)), [autoStatusMap, effOf]);
   const ataLightOf = useCallback((item) => {
     const linkedList = linkedTextEntries(textItems, item?.id);
     const activeLinkedCount = linkedList.filter(isEntryActive).length;
+    if (item?.status === 'APPROVED' && !item.program_active && !activeLinkedCount && (linkedList.some(entry => entry.autoEnabled && !autoStatusMap[entry.id]) || (autoError && !linkedList.length))) {
+      const label = autoLoading ? '확인 중' : '확인 못 함';
+      return { tone: 'unknown', label, detailLabel: label, active: false };
+    }
     const cardExtras = nonMakeExtras(item?.id, sent);
     return ataLightState(item, { linkedCount: linkedList.length, activeLinkedCount, cardExtras, usage, sent });
-  }, [textItems, isEntryActive, sent, usage]);
+  }, [textItems, isEntryActive, sent, usage, autoStatusMap, autoError, autoLoading]);
   const isManagedActive = useCallback((entry) => isEntryActive(entry), [isEntryActive]);
   const isRoActive = useCallback((entry) => itemLight(entry).tone === 'on', []);
   const isAtaActive = useCallback((item) => ataLightOf(item).active, [ataLightOf]);
@@ -377,14 +422,14 @@ export default function KakaoTemplateManager({
   );
 
   const pills = useMemo(() => {
-    const bmsCount = managedKakaoEntries.length + allReadOnly.filter((entry) => entry.channel === 'BMS').length;
+    const bmsCount = managedKakaoEntries.filter(entry => entry.autoAtaTemplate === BMS_TEMPLATE_ID).length + allReadOnly.filter((entry) => entry.channel === 'BMS').length;
     return [
-      { id: 'in_use', label: '발송 중', count: kakaoAutoStats.on },
+      { id: 'in_use', label: '켜짐·최근 발송', count: kakaoAutoStats.on },
       ...(bmsCount > 0 ? [{ id: 'bms', label: '브랜드메시지', count: bmsCount }] : []),
       { id: 'attention', label: '꺼짐·확인 필요', count: kakaoAutoStats.attention },
       { id: 'all', label: '전체', count: kakaoAutoStats.total },
     ];
-  }, [kakaoAutoStats, managedKakaoEntries.length, allReadOnly]);
+  }, [kakaoAutoStats, managedKakaoEntries, allReadOnly]);
 
   useEffect(() => {
     if (!active || !tplState.loaded || !data || autoPickedRef.current) return;
@@ -394,10 +439,10 @@ export default function KakaoTemplateManager({
       if (selItem && !isAtaActive(selItem)) setPickedFilter('all');
       return;
     }
-    if (usage === null) return;
+    if (usage === null || autoLoading) return;
     autoPickedRef.current = true;
     if (kakaoAutoStats.on === 0 && pickedFilter === 'in_use') setPickedFilter('all');
-  }, [active, tplState.loaded, data, usage, selectedId, items, isAtaActive, kakaoAutoStats.on, pickedFilter]);
+  }, [active, tplState.loaded, data, usage, selectedId, items, isAtaActive, kakaoAutoStats.on, pickedFilter, autoLoading]);
 
   const statusFilter = pickedFilter || 'all';
 
@@ -412,18 +457,15 @@ export default function KakaoTemplateManager({
   const isAtaOnBlocked = useCallback((item) => {
     if (item.status !== 'APPROVED') return false;
     const linkedList = linkedTextEntries(textItems, item.id);
-    const linkedBlocked = linkedList.some((entry) => entry.autoEnabled && (effOf(entry).tone === 'blocked' || Boolean(autoStatusMap[entry.id]?.catchup_paused)));
-    if (linkedBlocked) return true;
-    const used = usageSuccess(usage, item.id, sent);
-    return usageCount(usage, item.id) > 0 && used === 0 && !hasLinkedOn(item.id);
-  }, [textItems, effOf, autoStatusMap, usage, sent, hasLinkedOn]);
+    return linkedList.some((entry) => entry.autoEnabled && (effOf(entry).tone === 'blocked' || Boolean(autoStatusMap[entry.id]?.catchup_paused)));
+  }, [textItems, effOf, autoStatusMap]);
   const isRoOnBlocked = useCallback((entry) => {
     const tone = itemLight(entry).tone;
     return Boolean((entry.make_on === true || entry.active) && (tone === 'blocked' || entry?.config?.status === 'test'));
   }, []);
   const isAtaZeroSend = useCallback((item) => {
     if (item.status !== 'APPROVED') return false;
-    if ((usageCount(usage, item.id) ?? 0) > 0 || Boolean(usageLastAt(usage, item.id))) return false;
+    if (usageCount(usage, item.id) !== 0 || Boolean(usageLastAt(usage, item.id))) return false;
     const linkedOn = linkedTextEntries(textItems, item.id).filter((entry) => entry.autoEnabled && ['on', 'part'].includes(effOf(entry).tone));
     if (!linkedOn.length) return false;
     return linkedOn.every((entry) => {
@@ -451,6 +493,7 @@ export default function KakaoTemplateManager({
     }
     if (!['in_use', 'all', 'bms', 'attention'].includes(statusFilter)) return [];
     return managedKakaoEntries.filter((entry) => {
+      if (statusFilter === 'bms' && entry.autoAtaTemplate !== BMS_TEMPLATE_ID) return false;
       if (statusFilter === 'in_use' && !isManagedActive(entry)) return false;
       if (statusFilter === 'attention' && !isDbAttention(entry)) return false;
       const bodyText = bmsDetailMap[entry.id]?.item?.body ?? entry.preview ?? '';
@@ -533,8 +576,7 @@ export default function KakaoTemplateManager({
 
   const readOnly = useMemo(() => {
     if (inspectFilter || issueFilter === 'kakao-zero-send') return [];
-    const roStatus = statusFilter === 'in_use' ? 'in_use' : 'all';
-    const list = readOnlyKakaoItems(items, sent, { status: roStatus, query })
+    const list = readOnlyKakaoItems(items, sent, { status: 'all', query })
       .filter((entry) => entry.sender !== SENDERS.make)
       .filter((entry) => (issueFilter === 'kakao-on-blocked' ? isRoOnBlocked(entry) : true))
       .filter((entry) => (statusFilter === 'in_use' ? isRoActive(entry) : true))
@@ -902,10 +944,7 @@ export default function KakaoTemplateManager({
     : null;
 
   const renderConditionBoard = (summary, st, isMineAuto = true, catalogStats = null, onCloneCondition = null) => {
-    const todayCount = Number(st?.today_targets) || 0;
-    const recent7d = Number(st?.sent_7d) || 0;
-    const sentTotal = Number(st?.sent_total) || 0;
-    const uncertain = Number(st?.uncertain_total) || 0;
+    const statusLabel = autoLoading ? '처리 현황 확인 중…' : '처리 현황 확인 못 함';
     return (
       <section className="stl-cond-board ktm-cond-board" aria-label="적용된 발송 조건">
         <div className="stl-section-eyebrow">발송 조건 · 현황</div>
@@ -935,42 +974,41 @@ export default function KakaoTemplateManager({
         ) : null}
         {isMineAuto ? (
           st ? (
-            <div className="stl-cond-kpis" aria-label="발송 현황">
-              <div className="stl-kpi">
-                <span className="stl-kpi-label">오늘 대상</span>
-                <strong className={`stl-kpi-val${todayCount > 0 ? ' is-accent' : ''}`}>{todayCount}건</strong>
+            <>
+              <div className="ktm-rule-caption">이 프로그램의 자동 발송 처리 기록</div>
+              <div className="stl-cond-kpis ktm-rule-kpis" aria-label="자동 발송 처리 현황">
+                {[
+                  ['오늘 처리', st.sent_today],
+                  [autoTargetLabel(st), st.today_targets],
+                  ['최근 7일 처리', st.sent_7d],
+                  ['누적 처리', st.sent_total],
+                  ['확인 필요', st.uncertain_total],
+                ].map(([label, count]) => (
+                  <div className="stl-kpi" key={label}>
+                    <span className="stl-kpi-label">{label}</span>
+                    <strong className={`stl-kpi-val${count > 0 ? (label === '확인 필요' ? ' is-warn' : ' is-accent') : ''}`}>{autoCountLabel(count)}</strong>
+                  </div>
+                ))}
+                <div className="stl-kpi">
+                  <span className="stl-kpi-label">최근 처리일</span>
+                  <strong className="stl-kpi-val">{formatLastSentLabel(st.last_sent_date) || '기록 없음'}</strong>
+                </div>
               </div>
-              <div className="stl-kpi">
-                <span className="stl-kpi-label">최근 7일</span>
-                <strong className={`stl-kpi-val${recent7d > 0 ? ' is-accent' : ''}`}>{recent7d}건</strong>
-              </div>
-              <div className="stl-kpi">
-                <span className="stl-kpi-label">누적 발송</span>
-                <strong className="stl-kpi-val">{sentTotal}건</strong>
-              </div>
-              <div className="stl-kpi">
-                <span className="stl-kpi-label">확인 필요</span>
-                <strong className={`stl-kpi-val${uncertain > 0 ? ' is-warn' : ''}`}>{uncertain}건</strong>
-              </div>
-              <div className="stl-kpi">
-                <span className="stl-kpi-label">가장 최근 발송</span>
-                <strong className="stl-kpi-val">{formatLastSentLabel(st.last_sent_date) || '기록 없음'}</strong>
-              </div>
-            </div>
+            </>
           ) : (
-            <p className="stl-cond-loading">발송 현황 불러오는 중…</p>
+            <p className="stl-cond-loading">{statusLabel}</p>
           )
         ) : catalogStats ? (
           <div className="stl-cond-kpis stl-cond-kpis--compact" aria-label="최근 발송 현황">
             <div className="stl-kpi">
-              <span className="stl-kpi-label">최근 7일 발송</span>
+              <span className="stl-kpi-label">최근 7일 성공</span>
               <strong className={`stl-kpi-val${(catalogStats.count ?? 0) > 0 ? ' is-accent' : ''}`}>
                 {catalogStats.count === null ? '확인 못 함' : `${catalogStats.count}건`}
               </strong>
             </div>
             <div className="stl-kpi">
-              <span className="stl-kpi-label">가장 최근 발송</span>
-              <strong className="stl-kpi-val">{formatLastSentLabel(catalogStats.lastSentAt) || '기록 없음'}</strong>
+              <span className="stl-kpi-label">최근 성공</span>
+              <strong className="stl-kpi-val">{formatLastSentLabel(catalogStats.lastSentAt) || (catalogStats.count === null ? '확인 못 함' : '기록 없음')}</strong>
             </div>
           </div>
         ) : null}
@@ -1026,7 +1064,7 @@ export default function KakaoTemplateManager({
             ) : null}
             <span className="stl-meta-sep" aria-hidden="true">·</span>
             <span className={`stl-last-sent ${lastLabel ? 'stl-last-sent--recent' : 'stl-last-sent--none'}`}>
-              {lastLabel ? `최근 발송 ${lastLabel}` : (st ? '발송 기록 없음' : '발송 확인 중')}
+              {lastLabel ? `최근 처리 ${lastLabel}` : (st ? '처리 기록 없음' : autoLoading ? '확인 중' : '확인 못 함')}
             </span>
           </div>
           <div className="stl-detail-titlebar">
@@ -1188,7 +1226,7 @@ export default function KakaoTemplateManager({
             ))}
             <span className="stl-meta-sep" aria-hidden="true">·</span>
             <span className={`stl-last-sent ${roLastLabel ? 'stl-last-sent--recent' : 'stl-last-sent--none'}`}>
-              {roLastLabel ? `최근 발송 ${roLastLabel}` : '최근 7일 발송 없음'}
+              {roLastLabel ? `최근 성공 ${roLastLabel}` : entry.count == null ? '최근 성공 확인 못 함' : '최근 7일 성공 없음'}
             </span>
           </div>
           <div className="stl-detail-titlebar">
@@ -1210,7 +1248,7 @@ export default function KakaoTemplateManager({
 
         <div className="stl-detail-split">
           <div className="ktm-cond-col">
-            {renderConditionBoard(summary, null, false, { count: entry.count, lastSentAt: entry.lastSentAt })}
+            {renderConditionBoard(summary, null, false, { count: entry.successCount ?? (entry.count === 0 ? 0 : null), lastSentAt: entry.lastSentAt })}
           </div>
 
           <div className={`stl-preview-stage ktm-preview-stage${entry.image ? ' has-media' : ''}`}>
@@ -1297,7 +1335,7 @@ export default function KakaoTemplateManager({
     const comments = (Array.isArray(selected.comments) ? selected.comments : [])
       .slice().sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0)).slice(0, 3);
     const variables = Array.isArray(selected.variables) ? selected.variables : [];
-    const ataUnit = Number.isFinite(Number(data?.ata_unit)) && data.ata_unit !== null ? Number(data.ata_unit) : 13;
+    const ataPrice = Number.isFinite(data?.ata_unit) ? `${data.ata_unit.toLocaleString('ko-KR')}원` : '단가 확인 못 함';
     const flowForFirst = linkedEntries[0] ? flowById.get(linkedEntries[0].id) : null;
     const canAddStep = Boolean(linkedEntries.length > 0 && flowForFirst && !FLOW_NO_STEP_KINDS.includes(linkedEntries[0].autoKind));
     const singleLinked = linkedEntries.length === 1 ? linkedEntries[0] : null;
@@ -1312,13 +1350,8 @@ export default function KakaoTemplateManager({
     const detailLight = ataLightOf(selected);
     const ataLightTone = detailLight.tone || 'off';
     const ataLightLabel = detailLight.detailLabel;
-    const linkedDates = linkedEntries.map((entry) => autoStatusMap[entry.id]?.last_sent_date).filter(Boolean).sort();
-    const ataLastAt = linkedDates.length ? linkedDates[linkedDates.length - 1] : (usageLastAt(usage, selected.id) || selectedExt?.lastSentAt || '');
-    const ataLastLabel = formatLastSentLabel(ataLastAt);
-    const rawAtaCount = usageCount(usage, selected.id);
-    const ataRecentCount = (rawAtaCount === null || rawAtaCount === 0) && (selectedExt?.count7 ?? 0) > 0
-      ? selectedExt.count7
-      : rawAtaCount;
+    const delivery = templateDeliveryStats(usage, dayLog, selected.id);
+    const ataLastLabel = formatLastSentLabel(delivery.lastSuccess);
 
     return (
       <article className="stl-detail ktm-detail-sheet">
@@ -1327,14 +1360,14 @@ export default function KakaoTemplateManager({
           <div className="stl-detail-meta">
             <span className={`stl-light stl-light--${ataLightTone}`}>{ataLightLabel}</span>
             <span className="stl-meta-sep" aria-hidden="true">·</span>
-            <span className="stl-ch stl-ch--ata">알림톡 · {ataUnit.toLocaleString('ko-KR')}원</span>
+            <span className="stl-ch stl-ch--ata">알림톡 · {ataPrice}</span>
             <span className="stl-meta-sep" aria-hidden="true">·</span>
             <span className={`ktm-badge ktm-badge--${info.tone}`}>{info.label}</span>
             <span className="stl-meta-sep" aria-hidden="true">·</span>
             <span>{selected.target?.name || '채널'}</span>
             <span className="stl-meta-sep" aria-hidden="true">·</span>
             <span className={`stl-last-sent ${ataLastLabel ? 'stl-last-sent--recent' : 'stl-last-sent--none'}`}>
-              {ataLastLabel ? `최근 발송 ${ataLastLabel}` : '최근 발송 기록 없음'}
+              {ataLastLabel ? `최근 성공 ${ataLastLabel}` : delivery.week ? '최근 7일 성공 없음' : usage === null ? '최근 성공 확인 중' : '최근 성공 확인 못 함'}
             </span>
           </div>
           <div className="stl-detail-titlebar">
@@ -1409,6 +1442,15 @@ export default function KakaoTemplateManager({
 
         <div className="stl-detail-split">
           <div className="ktm-cond-col">
+            <section className="ktm-results" aria-label="쏠라피 발송 결과">
+              <div className="ktm-results-head">
+                <strong>쏠라피 발송 결과</strong>
+                {onOpenLog ? <button type="button" className="ktm-result-link" onClick={() => onOpenLog(selected.id)}>오늘 내역 보기 →</button> : null}
+              </div>
+              <DeliveryRow label="오늘" counts={delivery.day} loading={dayLog === undefined} showAudience />
+              <DeliveryRow label="최근 7일" counts={delivery.week} loading={usage === null} />
+              {dayLog?.partial || usage?.partial || usage?.stale ? <span className="ktm-result-sub">일부 기록을 확인할 수 없어 해당 기간의 합계를 숨겼습니다.</span> : null}
+            </section>
             {singleLinked ? (
               <>
                 <div className="ktm-step-chip-row">
@@ -1463,13 +1505,14 @@ export default function KakaoTemplateManager({
                             </p>
                             {st ? (
                               <p className="ktm-linked-kpis">
-                                <span>오늘 대상 <strong>{Number(st.today_targets) || 0}</strong></span>
-                                <span>최근 7일 <strong>{Number(st.sent_7d) || 0}</strong></span>
-                                <span>누적 <strong>{Number(st.sent_total) || 0}</strong></span>
+                                <span>오늘 처리 <strong>{autoCountLabel(st.sent_today)}</strong></span>
+                                <span>{autoTargetLabel(st)} <strong>{autoCountLabel(st.today_targets)}</strong></span>
+                                <span>최근 7일 처리 <strong>{autoCountLabel(st.sent_7d)}</strong></span>
+                                <span>누적 처리 <strong>{autoCountLabel(st.sent_total)}</strong></span>
                                 {(Number(st.uncertain_total) || 0) > 0 ? <span className="ktm-linked-warn">확인 필요 {st.uncertain_total}건</span> : null}
-                                <span>마지막 {formatKpiDate(st.last_sent_date)}</span>
+                                <span>최근 처리일 {formatKpiDate(st.last_sent_date)}</span>
                               </p>
-                            ) : null}
+                            ) : <p className="ktm-linked-kpis">{autoLoading ? '처리 현황 확인 중…' : '처리 현황 확인 못 함'}</p>}
                             {paused ? (
                               <p className="ktm-alert ktm-linked-alert" role="alert">
                                 {paused}
@@ -1484,6 +1527,8 @@ export default function KakaoTemplateManager({
                       })}
                     </ul>
                   </>
+                ) : selected.program_use && selected.program_active === false ? (
+                  <p className="ktm-linked-empty">고객 알림에 이 알림톡을 사용하지 않습니다. 프로그램에 등록된 템플릿이므로 삭제는 제한됩니다.</p>
                 ) : showSelectedExt ? (
                   <>
                     <div className="stl-section-eyebrow">발송 조건</div>
@@ -1499,19 +1544,7 @@ export default function KakaoTemplateManager({
                       <div className="stl-cond-tile">
                         <span className="stl-cond-label">보내는 곳 · 비용</span>
                         <strong className="stl-cond-val">{selectedExt.sender}</strong>
-                        <span className="stl-cond-sub">알림톡 · 건당 {ataUnit.toLocaleString('ko-KR')}원</span>
-                      </div>
-                    </div>
-                    <div className="stl-cond-kpis stl-cond-kpis--compact" aria-label="최근 발송 현황">
-                      <div className="stl-kpi">
-                        <span className="stl-kpi-label">최근 7일 발송</span>
-                        <strong className={`stl-kpi-val${(ataRecentCount ?? 0) > 0 ? ' is-accent' : ''}`}>
-                          {ataRecentCount === null || ataRecentCount === undefined ? '확인 못 함' : `${ataRecentCount}건`}
-                        </strong>
-                      </div>
-                      <div className="stl-kpi">
-                        <span className="stl-kpi-label">가장 최근 발송</span>
-                        <strong className="stl-kpi-val">{ataLastLabel || '기록 없음'}</strong>
+                        <span className="stl-cond-sub">알림톡 · {ataPrice}</span>
                       </div>
                     </div>
                   </>
@@ -1527,18 +1560,6 @@ export default function KakaoTemplateManager({
                     ) : (
                       <p className="ktm-linked-empty">이 프로그램에 연결된 자동 발송 조건이 없습니다. 외부 연동 여부를 확인한 뒤 <strong>+ 자동 발송 설정</strong>에서 추가할 수 있습니다.</p>
                     )}
-                    <div className="stl-cond-kpis stl-cond-kpis--compact" aria-label="최근 발송 현황">
-                      <div className="stl-kpi">
-                        <span className="stl-kpi-label">최근 7일 발송</span>
-                        <strong className={`stl-kpi-val${(ataRecentCount ?? 0) > 0 ? ' is-accent' : ''}`}>
-                          {ataRecentCount === null || ataRecentCount === undefined ? '확인 못 함' : `${ataRecentCount}건`}
-                        </strong>
-                      </div>
-                      <div className="stl-kpi">
-                        <span className="stl-kpi-label">가장 최근 발송</span>
-                        <strong className="stl-kpi-val">{ataLastLabel || '기록 없음'}</strong>
-                      </div>
-                    </div>
                   </>
                 )}
               </section>
@@ -1603,7 +1624,7 @@ export default function KakaoTemplateManager({
               <details className="ktm-tech-details">
                 <summary>상세 정보 · 템플릿 ID 보기</summary>
                 <dl className="ktm-info">
-                  <dt>종류 · 비용</dt><dd>알림톡 · 건당 {ataUnit.toLocaleString('ko-KR')}원</dd>
+                  <dt>종류 · 비용</dt><dd>알림톡 · {ataPrice}</dd>
                   <dt>템플릿 ID</dt>
                   <dd className="ktm-id">
                     <code>{selected.id}</code>
@@ -1647,7 +1668,7 @@ export default function KakaoTemplateManager({
     const st = autoStatusMap[entry.id] || null;
     const paused = catchupPausedText(st);
     const lastLabel = formatLastSentLabel(st?.last_sent_date);
-    const sent7d = Number(st?.sent_7d) || 0;
+
     const isSelected = !selectedId && selectedBmsId === entry.id;
     const metaParts = [timeStr, summary.whoMain, entry.hasImage ? photoBadgeText(entry) : ''].filter(Boolean);
     return (
@@ -1680,7 +1701,7 @@ export default function KakaoTemplateManager({
           </div>
           <div className="stl-item-badges">
             <span className={`stl-last-sent ${lastLabel ? 'stl-last-sent--recent' : 'stl-last-sent--none'}`}>
-              {lastLabel ? `최근 발송 ${lastLabel}${sent7d > 0 ? ` · 7일 ${sent7d}건` : ''}` : (st ? '발송 기록 없음' : '확인 중')}
+              {st ? `오늘 처리 ${autoCountLabel(st.sent_today)} · 7일 처리 ${autoCountLabel(st.sent_7d)}${lastLabel ? ` · ${lastLabel}` : ''}` : autoLoading ? '확인 중' : '처리 확인 못 함'}
             </span>
             {paused ? <span className="ktm-badge ktm-badge--danger">일괄 발송만 멈춤</span> : null}
             {!paused && light.capNote ? <span className="ktm-badge ktm-badge--info">{light.capNote}</span> : null}
@@ -1693,23 +1714,19 @@ export default function KakaoTemplateManager({
   // ----- 왼쪽 카드: 쏠라피 알림톡 — 문자 템플릿과 동일한 2줄 컴팩트 행 -----
   const renderCard = (item) => {
     const info = statusInfo(item.status);
-    const badge = usageBadge(usage, item.id);
     const actions = [...(item.status === 'APPROVED' && onSend ? ['send'] : []), ...availableActions(item)];
     const isOpen = menuId === item.id;
     const linkedEntries = linkedTextEntries(textItems, item.id);
     const linkedOn = linkedEntries.filter(isEntryActive).length;
     const cardExtras = nonMakeExtras(item.id, sent);
-    const cardLight = ataLightState(item, { linkedCount: linkedEntries.length, activeLinkedCount: linkedOn, cardExtras, usage, sent });
+    const cardLight = ataLightOf(item);
     const light = cardLight.tone;
     const targetEntry = linkedEntries.find((entry) => entry.autoKind) || null;
     const picked = item.id === selectedId;
-    const ataUnit = Number.isFinite(Number(data?.ata_unit)) && data.ata_unit !== null ? Number(data.ata_unit) : 13;
-    const failInfo = failBadge(usageFail(item.id, sent));
-    const linkedDates = linkedEntries.map((entry) => autoStatusMap[entry.id]?.last_sent_date).filter(Boolean).sort();
-    const ataLastAt = linkedDates.length ? linkedDates[linkedDates.length - 1] : (usageLastAt(usage, item.id) || cardExtras?.lastSentAt || '');
-    const ataLastLabel = formatLastSentLabel(ataLastAt);
-    const linkedSent7d = linkedEntries.reduce((sum, entry) => sum + (Number(autoStatusMap[entry.id]?.sent_7d) || 0), 0);
-    const cardSent7d = linkedSent7d > 0 ? linkedSent7d : ((Number(usageCount(usage, item.id)) || 0) || (Number(cardExtras?.count7) || 0));
+    const ataPrice = Number.isFinite(data?.ata_unit) ? `${data.ata_unit.toLocaleString('ko-KR')}원` : '단가 확인 못 함';
+    const { day, week, lastSuccess } = templateDeliveryStats(usage, dayLog, item.id);
+    const failInfo = failBadge(week?.failed);
+    const ataLastLabel = formatLastSentLabel(lastSuccess);
 
     let condShort = '';
     if (linkedEntries.length === 1) {
@@ -1718,12 +1735,12 @@ export default function KakaoTemplateManager({
       condShort = [s.whenMain, t].filter(Boolean).join(' · ');
     } else if (linkedEntries.length > 1) {
       condShort = `자동 발송 ${linkedEntries.length}단계 (${linkedOn}/${linkedEntries.length} 켜짐)`;
+    } else if (item.program_use && item.program_active === false) {
+      condShort = '고객 알림에 이 알림톡을 사용하지 않음';
     } else if (cardExtras?.trigger) {
       condShort = cardExtras.trigger;
     } else if (item.program_use) {
       condShort = '제작현황 고객 알림 자동 연결';
-    } else if (badge?.text) {
-      condShort = badge.text;
     }
 
     return (
@@ -1739,7 +1756,7 @@ export default function KakaoTemplateManager({
             {light ? <span className={`stl-light stl-light--${light}`}>{cardLight.label}</span> : null}
           </div>
           <div className="stl-item-cond">
-            <span className="stl-ch stl-ch--ata">알림톡 · {ataUnit.toLocaleString('ko-KR')}원</span>
+            <span className="stl-ch stl-ch--ata">알림톡 · {ataPrice}</span>
             <span className="stl-meta-sep" aria-hidden="true">·</span>
             {item.status === 'APPROVED'
               ? <span>{info.label}</span>
@@ -1754,11 +1771,13 @@ export default function KakaoTemplateManager({
           {targetEntry ? <span className="ktm-card-target" title={autoTargetText(targetEntry)}>대상: {autoTargetText(targetEntry)}</span> : null}
           <div className="stl-item-badges">
             <span className={`stl-last-sent ${ataLastLabel ? 'stl-last-sent--recent' : 'stl-last-sent--none'}`}>
-              {ataLastLabel ? `최근 발송 ${ataLastLabel}${cardSent7d > 0 ? ` · 7일 ${cardSent7d}건` : ''}` : '최근 발송 없음'}
+              오늘 성공 {dayLog === undefined ? '확인 중' : autoCountLabel(day?.success)} · 7일 성공 {usage === null ? '확인 중' : autoCountLabel(week?.success)}
+              {ataLastLabel ? ` · ${ataLastLabel}` : ''}
             </span>
             {item.program_use ? <span className="ktm-badge ktm-badge--info">프로그램 알림</span> : null}
-            {cardExtras && cardExtras.replaced7 > 0 ? <span className="ktm-badge ktm-badge--warn">문자 대체 {cardExtras.replaced7}건</span> : null}
-            {failInfo ? <span className="ktm-badge ktm-badge--danger">{failInfo.text}</span> : null}
+            {week?.replaced_success > 0 ? <span className="ktm-badge ktm-badge--warn">7일 문자 대체 성공 {week.replaced_success}건</span> : null}
+            {week?.pending > 0 ? <span className="ktm-badge ktm-badge--warn">7일 대기 {week.pending}건</span> : null}
+            {failInfo ? <span className="ktm-badge ktm-badge--danger">7일 {failInfo.text}건</span> : null}
           </div>
         </button>
         <div className="ktm-menu-wrap">
@@ -1784,7 +1803,7 @@ export default function KakaoTemplateManager({
     const opened = !selectedId && !selectedBmsId && openRoId === entry.id;
     const ch = channelCostOf(entry, { ataUnit: data?.ata_unit ?? 13 });
     const light = itemLight(entry);
-    const metaParts = [entry.sender, entry.trigger || (entry.count === null ? '확인 못 함' : `최근 7일 ${entry.count}건`)].filter(Boolean);
+    const metaParts = [entry.sender, entry.trigger || (entry.count === null ? '확인 못 함' : `최근 7일 시도 ${entry.count}건`)].filter(Boolean);
     const roLastLabel = formatLastSentLabel(entry.lastSentAt);
     return (
       <li key={entry.id} className={`stl-item${opened ? ' is-selected' : ''}`}>
@@ -1813,7 +1832,7 @@ export default function KakaoTemplateManager({
           </div>
           <div className="stl-item-badges">
             <span className={`stl-last-sent ${roLastLabel ? 'stl-last-sent--recent' : 'stl-last-sent--none'}`}>
-              {roLastLabel ? `최근 발송 ${roLastLabel}` : '최근 7일 발송 없음'}
+              {roLastLabel ? `최근 성공 ${roLastLabel}` : entry.count == null ? '최근 성공 확인 못 함' : '최근 7일 성공 없음'}
             </span>
           </div>
         </button>
@@ -2023,7 +2042,10 @@ export default function KakaoTemplateManager({
       <SmsChannelStatusStrip
         channel="kakao"
         active={active}
-        autoStats={kakaoAutoStats}
+        autoStats={autoLoading || autoError || !usageKnown(usage) || !tplState.loaded || tplState.error ? null : kakaoAutoStats}
+        autoStatusError={autoError || (usage !== null && !usageKnown(usage)) || Boolean(tplState.error)}
+        onLogChange={setDayLog}
+        onRefresh={refreshStats}
         issues={kakaoIssues}
         onOpenLog={onOpenChannelLog}
         onAttentionClick={() => pickFilter('attention')}
@@ -2134,13 +2156,13 @@ function DeleteDialog({ item, usage, busy, error, onClose, onSubmit }) {
       <dl className="ktm-modal-info">
         <dt>이름</dt><dd>{item.name}</dd>
         <dt>상태</dt><dd>{info.label}</dd>
-        <dt>최근 7일 발송</dt><dd>{count === null ? '확인 못 함' : `${count}건`}</dd>
+        <dt>최근 7일 발송 시도</dt><dd>{count === null ? '확인 못 함' : `${count}건`}</dd>
       </dl>
       {!decision.allowed ? (
         <p className="ktm-alert" role="alert">
           {decision.reason === 'program'
-            ? '이 프로그램의 고객 알림(주문 접수·제작 시작·포장·출고·일정 변경)에 쓰는 템플릿이라 여기서는 지울 수 없습니다.'
-            : `${decision.reason === 'unknown' ? '최근 7일 사용 여부를 확인하지 못했습니다. ' : ''}지금 발송에 쓰이고 있어 여기서는 지울 수 없습니다. 이 템플릿을 쓰는 자동 발송(쏠라피 자동화·프로그램 알림)을 먼저 끄세요`}
+            ? '프로그램에 등록된 삭제 보호 템플릿입니다.'
+            : decision.reason === 'unknown' ? '최근 7일 사용 여부를 확인하지 못해 삭제할 수 없습니다.' : '최근 7일 발송 시도가 있어 삭제할 수 없습니다.'}
         </p>
       ) : (
         <>

@@ -8,7 +8,7 @@ import {
   CONDITION_GROUPS, buildConditionSummary, buildKindedItems, channelCostOf, compactLightLabel, conditionGroup, defaultSmsFilter, flowLightTone, flowStepText, formatLastSentLabel, groupFlows, isAttentionTone, isKakaoEntry, itemLight, matchesSmsQuery, paginateRows, smsDisplayCategory, smsPills, sortByNameNumeric, sortSmsItems, splitMessageVars,
 } from './smsTemplateListModel.js';
 import { SENDERS } from '../../../shared/smsTemplateKinds.js';
-import { BMS_TEMPLATE_ID, catchupPausedText, cloneConditionInitial, autoConditionLine, autoConditionParts, autoTargetText, formInitialFromItem, imageUrlsFromItem, myTextSection, photoBadgeText, previewFill } from './smsTextTemplateFormModel.js';
+import { BMS_TEMPLATE_ID, catchupPausedText, cloneConditionInitial, autoConditionLine, autoConditionParts, autoCountLabel, autoTargetLabel, autoTargetText, formInitialFromItem, imageUrlsFromItem, myTextSection, photoBadgeText, previewFill } from './smsTextTemplateFormModel.js';
 import { autoEffective, autoLightClass } from '../../../shared/smsAutoEffective.js';
 import SmsModal from './SmsModal.jsx';
 // 바로 나가는 조건(주문 등록 시·공정 시작/완료 시·회원가입 시)은 단계를 더하면 같은 조건 문구가 둘이 되어 둘 다 발송된다 → 단계 추가를 두지 않는다
@@ -81,15 +81,19 @@ export default function SmsTemplateList({ active, onSendText, onOpenLog, openNew
     const reqId = ++loadReqRef.current;
     setState((prev) => ({ ...prev, error: '' }));
     // 보낸 묶음(sent)은 7일 쏠라피 조회라 느릴 수 있어, 먼저 현황판을 그려 화면 대기를 없애고 뒤이어 건수를 합친다
-    fetchInternalNotifications({ view: 'day', date: getKstToday() }).then((res) => setRecipients(Array.isArray(res?.recipients) ? res.recipients : null)).catch(() => setRecipients(null));
+    fetchInternalNotifications({ view: 'day', date: getKstToday() }).then((res) => {
+      if (loadReqRef.current === reqId) setRecipients(Array.isArray(res?.recipients) ? res.recipients : null);
+    }).catch(() => {
+      if (loadReqRef.current === reqId) setRecipients(null);
+    });
     const sentPromise = fetchSmsConsole('sent').catch(() => null);
     fetchNotificationOverview()
       .then((data) => {
         if (loadReqRef.current !== reqId) return;
-        setState({ loaded: true, error: '', items: sortSmsItems(buildKindedItems(data, null)).filter((item) => item.kind !== '미분류') });
+        setState((prev) => prev.loaded && !prev.error ? prev : { loaded: true, error: '', items: sortSmsItems(buildKindedItems(data, null)).filter((item) => item.kind !== '미분류') });
         sentPromise.then((sent) => {
-          if (loadReqRef.current !== reqId || !sent || !Array.isArray(sent.groups)) return;
-          setState({ loaded: true, error: '', items: sortSmsItems(buildKindedItems(data, sent.groups)).filter((item) => item.kind !== '미분류') });
+          if (loadReqRef.current !== reqId) return;
+          setState({ loaded: true, error: '', items: sortSmsItems(buildKindedItems(data, sent)).filter((item) => item.kind !== '미분류') });
         });
       })
       .catch((err) => {
@@ -105,25 +109,45 @@ export default function SmsTemplateList({ active, onSendText, onOpenLog, openNew
 
   // 내 문구는 처음 열릴 때 한 번 묶어 읽고, 수정·켜기/끄기 뒤에는 새로 읽는다
   const [autoStatus, setAutoStatus] = useState({}); // 자동 발송 문구별 현황(resource=auto_status_batch)
+  const [autoStatusError, setAutoStatusError] = useState('');
+  const mineReqRef = useRef(0);
+  const mineStartedRef = useRef(false);
   const loadMine = (force = false) => {
+    const reqId = ++mineReqRef.current;
     if (force) clearSmsConsoleClientCache();
     return fetchSmsConsole('text_templates', {}, { bypassCache: force }).then((res) => {
+      if (mineReqRef.current !== reqId) return;
       const items = Array.isArray(res?.items) ? res.items : [];
       setMine(items);
+      setMineLoaded(true);
       const autoIds = items.filter((item) => item.auto_kind).map((item) => item.id);
       if (autoIds.length) {
-        fetchSmsConsole('auto_status_batch', { ids: autoIds.join(',') }, { bypassCache: force })
+        return fetchSmsConsole('auto_status_batch', { ids: autoIds.join(',') }, { bypassCache: force })
           .then((batch) => {
-            if (batch?.statuses && typeof batch.statuses === 'object') {
-              setAutoStatus((prev) => ({ ...prev, ...batch.statuses }));
-            }
+            if (mineReqRef.current !== reqId) return;
+            const statuses = batch?.statuses || {};
+            setAutoStatus(statuses);
+            setAutoStatusError(autoIds.some(id => !statuses[id]) ? '일부 자동 발송 현황을 확인하지 못했습니다.' : '');
           })
-          .catch(() => {});
+          .catch(() => {
+            if (mineReqRef.current !== reqId) return;
+            setAutoStatus({});
+            setAutoStatusError('자동 발송 현황을 확인하지 못했습니다.');
+          });
       }
-    }).catch(() => {}).finally(() => setMineLoaded(true));
+      setAutoStatus({});
+      setAutoStatusError('');
+    }).catch(() => {
+      if (mineReqRef.current !== reqId) return;
+      setAutoStatus({});
+      setAutoStatusError('문구를 확인하지 못했습니다.');
+    }).finally(() => {
+      if (mineReqRef.current === reqId) setMineLoaded(true);
+    });
   };
   useEffect(() => {
-    if (!active) return;
+    if (!active || (!isKakao && mineStartedRef.current)) return;
+    mineStartedRef.current = true;
     loadMine();
   }, [active]);
 
@@ -263,7 +287,7 @@ export default function SmsTemplateList({ active, onSendText, onOpenLog, openNew
   const effOf = (entry) => autoEffective(autoStatus[entry.id] ?? (entry.autoEnabled ? null : { enabled: false }));
   const displayLightOf = (entry) => {
     const st = autoStatus[entry.id] || null;
-    if (!st && entry.autoEnabled) return { tone: 'on', label: '켜짐', note: '켜짐', capNote: '' };
+    if (!st && entry.autoEnabled) return { tone: 'unknown', label: autoStatusError ? '확인 못 함' : '확인 중', note: '켜짐 설정 · 발송 상태 확인 필요', capNote: '' };
     const eff = effOf(entry);
     if (eff.tone === 'part' && !eff.blocked && !st?.catchup_paused) {
       const skip = String(st?.auto_skip_reason || '').trim();
@@ -455,7 +479,7 @@ export default function SmsTemplateList({ active, onSendText, onOpenLog, openNew
   }, [allMine]);
   const [flowOpen, setFlowOpen] = useState('');
   // 탭 숫자는 조건 거르기·검색과 상관없이 전체 기준(상단 현황판·알약·목록 1:1 일치)
-  const isMineActive = (entry) => Boolean(entry.autoKind && (autoStatus[entry.id] ? ['on', 'part'].includes(effOf(entry).tone) : entry.autoEnabled));
+  const isMineActive = (entry) => Boolean(entry.autoKind && autoStatus[entry.id] && ['on', 'part'].includes(effOf(entry).tone));
   const isCatalogActive = (item) => itemLight(item).tone === 'on';
   const runningAll = useMemo(() => allMine.filter(isMineActive).length, [allMine, autoStatus]);
   const condItems = useMemo(
@@ -668,10 +692,11 @@ const formatKpiDate = (value) => {
 // 상세 상단 3단 발송 조건·규칙·현황 보드
 function renderConditionBoard(summary, st, isMineAuto, catalogStats = null, onCloneCondition = null) {
   const thirdLabel = isMineAuto || summary.manual ? '횟수 · 비용' : '종류 · 비용';
-  const todayCount = Number(st?.today_targets) || 0;
-  const recent7d = Number(st?.sent_7d) || 0;
-  const sentTotal = Number(st?.sent_total) || 0;
-  const uncertain = Number(st?.uncertain_total) || 0;
+  const todayCount = st?.today_targets;
+  const sentToday = st?.sent_today;
+  const recent7d = st?.sent_7d;
+  const sentTotal = st?.sent_total;
+  const uncertain = st?.uncertain_total;
   return (
     <section className="stl-cond-board" aria-label="발송 조건 및 현황">
       <div className="stl-section-eyebrow">발송 조건 · 현황</div>
@@ -708,43 +733,49 @@ function renderConditionBoard(summary, st, isMineAuto, catalogStats = null, onCl
 
       {isMineAuto ? (
         st ? (
-          <div className="stl-cond-kpis" aria-label="발송 현황">
+          <div className="stl-cond-kpis" aria-label="프로그램 처리 현황">
             <div className="stl-kpi">
-              <span className="stl-kpi-label">오늘 대상</span>
-              <strong className={`stl-kpi-val${todayCount > 0 ? ' is-accent' : ''}`}>{todayCount}건</strong>
+              <span className="stl-kpi-label">{autoTargetLabel(st)}</span>
+              <strong className={`stl-kpi-val${todayCount > 0 ? ' is-accent' : ''}`}>{autoCountLabel(todayCount)}</strong>
             </div>
             <div className="stl-kpi">
-              <span className="stl-kpi-label">최근 7일</span>
-              <strong className={`stl-kpi-val${recent7d > 0 ? ' is-accent' : ''}`}>{recent7d}건</strong>
+              <span className="stl-kpi-label">오늘 프로그램 처리</span>
+              <strong className={`stl-kpi-val${sentToday > 0 ? ' is-accent' : ''}`}>{autoCountLabel(sentToday)}</strong>
             </div>
             <div className="stl-kpi">
-              <span className="stl-kpi-label">누적 발송</span>
-              <strong className="stl-kpi-val">{sentTotal}건</strong>
+              <span className="stl-kpi-label">7일 프로그램 처리</span>
+              <strong className={`stl-kpi-val${recent7d > 0 ? ' is-accent' : ''}`}>{autoCountLabel(recent7d)}</strong>
+            </div>
+            <div className="stl-kpi">
+              <span className="stl-kpi-label">누적 프로그램 처리</span>
+              <strong className="stl-kpi-val">{autoCountLabel(sentTotal)}</strong>
             </div>
             <div className="stl-kpi">
               <span className="stl-kpi-label">확인 필요</span>
-              <strong className={`stl-kpi-val${uncertain > 0 ? ' is-warn' : ''}`}>{uncertain}건</strong>
+              <strong className={`stl-kpi-val${uncertain > 0 ? ' is-warn' : ''}`}>{autoCountLabel(uncertain)}</strong>
             </div>
             <div className="stl-kpi">
-              <span className="stl-kpi-label">가장 최근 발송</span>
-              <strong className="stl-kpi-val" title={st.last_sent_date || '발송 기록 없음'}>{formatLastSentLabel(st.last_sent_date) || '기록 없음'}</strong>
+              <span className="stl-kpi-label">최근 프로그램 처리</span>
+              <strong className="stl-kpi-val">{formatLastSentLabel(st.last_sent_date) || (st.last_sent_date === '' ? '기록 없음' : '확인 못 함')}</strong>
             </div>
           </div>
         ) : (
-          <p className="stl-cond-loading">발송 현황 불러오는 중…</p>
+          <p className="stl-cond-loading">{autoStatusError ? '발송 현황을 확인하지 못했습니다.' : '발송 현황 불러오는 중…'}</p>
         )
       ) : catalogStats ? (
         <div className="stl-cond-kpis stl-cond-kpis--compact" aria-label="최근 발송 현황">
           <div className="stl-kpi">
-            <span className="stl-kpi-label">최근 7일 발송</span>
+            <span className="stl-kpi-label">최근 7일 {catalogStats.external ? '발송 시도' : '처리'}{catalogStats.countScope ? ` (${catalogStats.countScope})` : ''}</span>
             <strong className={`stl-kpi-val${(catalogStats.count ?? 0) > 0 ? ' is-accent' : ''}`}>
               {catalogStats.count === null ? '확인 못 함' : `${catalogStats.count}건`}
             </strong>
           </div>
           <div className="stl-kpi">
             <span className="stl-kpi-label">가장 최근 발송</span>
-            <strong className="stl-kpi-val">{formatLastSentLabel(catalogStats.lastSentAt) || '기록 없음'}</strong>
+            <strong className="stl-kpi-val">{formatLastSentLabel(catalogStats.lastSentAt) || (catalogStats.count === 0 ? '기록 없음' : '확인 못 함')}</strong>
           </div>
+          {catalogStats.external && catalogStats.successCount !== null ? <div className="stl-kpi"><span className="stl-kpi-label">7일 수신 성공</span><strong className="stl-kpi-val">{autoCountLabel(catalogStats.successCount)}</strong></div> : null}
+          {catalogStats.countIncomplete ? <p className="stl-cond-loading">{catalogStats.countIncomplete}</p> : null}
         </div>
       ) : null}
       {onCloneCondition ? (
@@ -806,7 +837,7 @@ function renderConditionBoard(summary, st, isMineAuto, catalogStats = null, onCl
           <div className="stl-item-badges">
             {entry.autoKind ? (
               <span className={`stl-last-sent ${lastLabel ? 'stl-last-sent--recent' : 'stl-last-sent--none'}`}>
-                {lastLabel ? `최근 발송 ${lastLabel}${sent7d > 0 ? ` · 7일 ${sent7d}건` : ''}` : '발송 기록 없음'}
+                {lastLabel ? `최근 처리 ${lastLabel}${sent7d > 0 ? ` · 7일 ${sent7d}건` : ''}` : st?.last_sent_date === '' ? '처리 기록 없음' : autoStatusError ? '확인 못 함' : '처리 확인 중'}
               </span>
             ) : null}
             {paused ? <span className="ktm-badge ktm-badge--danger" title={paused}>일괄 발송만 멈춤</span> : null}
@@ -826,7 +857,7 @@ function renderConditionBoard(summary, st, isMineAuto, catalogStats = null, onCl
     const lastLabel = formatLastSentLabel(item.lastSentAt);
     const detailPart = item.audience?.id !== 'customer' && summary.whoMain
       ? summary.whoMain
-      : (item.count !== null && item.count > 0 ? `7일 ${item.count}건` : plainKoreanText(summary.whenSub || ''));
+      : (item.count !== null && item.count > 0 ? `7일 ${item.countScope ? `${item.countScope} ` : ''}${item.external ? '시도' : '처리'} ${item.count}건` : plainKoreanText(summary.whenSub || ''));
     const metaParts = [
       item.audience.label,
       item.external ? '' : item.sender,
@@ -837,6 +868,7 @@ function renderConditionBoard(summary, st, isMineAuto, catalogStats = null, onCl
     if (item.policy?.status === 'paused') exceptionBadges.push({ tone: 'warn', text: item.policy.label || '정책 중단' });
     if (item.ad) exceptionBadges.push({ tone: 'info', text: '광고' });
     if (item.count === null) exceptionBadges.push({ tone: 'muted', text: '발송 확인 안 됨' });
+    if (item.countIncomplete) exceptionBadges.push({ tone: 'warn', text: item.countIncomplete });
     return (
       <li key={item.id} className={`stl-item${isSelected ? ' is-selected' : ''}`}>
         <button type="button" className="stl-item-btn" aria-current={isSelected ? 'true' : undefined} onClick={() => setSelectedKey(key)}>
@@ -867,7 +899,7 @@ function renderConditionBoard(summary, st, isMineAuto, catalogStats = null, onCl
           </div>
           <div className="stl-item-badges">
             <span className={`stl-last-sent ${lastLabel ? 'stl-last-sent--recent' : 'stl-last-sent--none'}`}>
-              {lastLabel ? `최근 발송 ${lastLabel}` : '최근 7일 발송 없음'}
+              {lastLabel ? `최근 발송 ${lastLabel}` : item.count === 0 ? '최근 7일 발송 없음' : '최근 발송 확인 못 함'}
             </span>
             {exceptionBadges.map((badge) => <span key={badge.text} className={`ktm-badge ktm-badge--${badge.tone}`}>{badge.text}</span>)}
           </div>
@@ -1014,7 +1046,7 @@ function renderConditionBoard(summary, st, isMineAuto, catalogStats = null, onCl
                   <>
                     <span className="stl-meta-sep" aria-hidden="true">·</span>
                     <span className={`stl-last-sent ${lastLabel ? 'stl-last-sent--recent' : 'stl-last-sent--none'}`}>
-                      {lastLabel ? `최근 발송 ${lastLabel}` : '발송 기록 없음'}
+                      {lastLabel ? `최근 처리 ${lastLabel}` : st?.last_sent_date === '' ? '처리 기록 없음' : autoStatusError ? '확인 못 함' : '처리 확인 중'}
                     </span>
                   </>
                 );
@@ -1184,7 +1216,7 @@ function renderConditionBoard(summary, st, isMineAuto, catalogStats = null, onCl
                 <>
                   <span className="stl-meta-sep" aria-hidden="true">·</span>
                   <span className={`stl-last-sent ${lastLabel ? 'stl-last-sent--recent' : 'stl-last-sent--none'}`}>
-                    {lastLabel ? `최근 발송 ${lastLabel}` : '최근 7일 발송 없음'}
+                    {lastLabel ? `최근 발송 ${lastLabel}` : item.count === 0 ? '최근 7일 발송 없음' : '최근 발송 확인 못 함'}
                   </span>
                 </>
               );
@@ -1200,7 +1232,7 @@ function renderConditionBoard(summary, st, isMineAuto, catalogStats = null, onCl
         </div>
 
         <div className="stl-detail-split">
-          {renderConditionBoard(summary, null, false, { count: item.count, lastSentAt: item.lastSentAt })}
+          {renderConditionBoard(summary, null, false, item)}
           <div className={`stl-preview-stage${hasMedia ? ' has-media' : ''}`}>
             {msgCard}
             {mediaCard}
@@ -1384,7 +1416,9 @@ function renderConditionBoard(summary, st, isMineAuto, catalogStats = null, onCl
       <SmsChannelStatusStrip
         channel="sms"
         active={active}
-        autoStats={smsAutoStats}
+        autoStats={mineLoaded && state.loaded && !state.error && !autoStatusError && allMine.every(entry => !entry.autoKind || autoStatus[entry.id]) ? smsAutoStats : null}
+        autoStatusError={autoStatusError || state.error}
+        onRefresh={() => { load(); loadMine(); }}
         issues={smsIssues}
         onOpenLog={onOpenLog}
         onAttentionClick={() => pickFilter('attention')}

@@ -57,7 +57,7 @@ function fakeDb({ optouts = [], autoSends = [], bms = [], templates = [] } = {})
       if (t.startsWith('UPDATE cafe24_signups SET phone_enc = NULL WHERE phone_enc IS NOT NULL')) { for (const r of state.signups) if (r.phone_enc && r.joined_at < args[0]) r.phone_enc = null; return { rows: [] }; }
       if (t.startsWith('SELECT dedupe_key FROM sms_event_sends')) return { rows: state.sends.filter(r => r.template_id === args[0] && args.slice(1).includes(r.dedupe_key)).map(r => ({ dedupe_key: r.dedupe_key })) };
       if (t.startsWith("SELECT status, COUNT(*) AS n, MAX(kst_date) AS last FROM sms_event_sends")) return { rows: [] };
-      if (t.startsWith("SELECT status, COUNT(*) AS n FROM sms_event_sends")) return { rows: [] };
+      if (t.startsWith('SELECT status, COUNT(*) AS n, COUNT(*) FILTER') && t.includes('FROM sms_event_sends')) return { rows: [] };
       if (t.startsWith('SELECT MAX(last_run) AS last_run FROM sms_cron_runs')) return { rows: [] };
       if (t.startsWith('SELECT COUNT(*) AS n FROM sms_event_sends WHERE kst_date = ?')) return { rows: [{ n: state.sends.filter(r => r.kst_date === args[0]).length }] };
       if (t.startsWith('INSERT INTO sms_event_sends')) {

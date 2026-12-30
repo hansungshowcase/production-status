@@ -247,9 +247,7 @@ export default function SolapiMessageLog({
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
 
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [response, setResponse] = useState(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [selected, setSelected] = useState(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -277,32 +275,38 @@ export default function SolapiMessageLog({
     setPrevPresetKey(preset?.key);
     if (preset && preset.key !== undefined) {
       const nextView = VIEW_TABS.some((t) => t.value === preset.view) ? preset.view : view;
-      if (nextView !== view) { setView(nextView); setSelected(null); }
+      if (nextView !== view) setView(nextView);
+      setSelected(null);
+      setDate(preset.date || todayKst());
       setFilters(keepFor(nextView, preset.filters || {}, false));
       setPage(1);
     }
   }
 
+  // 날짜·탭·필터가 바뀐 순간 이전 조회 결과도 함께 숨긴다.
+  const requestKey = JSON.stringify([date, audience, channel, view, page, pageSize, filters, reloadKey]);
+  const currentResponse = response?.key === requestKey ? response : null;
+  const data = currentResponse?.data || null;
+  const error = currentResponse?.error || '';
+  const loading = !currentResponse;
+
   const load = useCallback(async () => {
     const requestId = requestIdRef.current + 1;
     requestIdRef.current = requestId;
-    setLoading(true);
-    setError('');
     try {
       const result = await fetchSolapiMessages({ date, audience, channel, view, page, page_size: pageSize, ...filters });
       if (requestId !== requestIdRef.current) return;
-      setData(result);
+      setResponse({ key: requestKey, data: result });
     } catch (err) {
       if (requestId !== requestIdRef.current) return;
-      setError(err?.message || '쏠라피 발송내역을 불러오지 못했습니다');
-    } finally {
-      if (requestId === requestIdRef.current) setLoading(false);
+      setResponse({ key: requestKey, error: err?.message || '쏠라피 발송내역을 불러오지 못했습니다' });
     }
-  }, [date, audience, channel, view, page, pageSize, filters]);
+  }, [date, audience, channel, view, page, pageSize, filters, requestKey]);
 
   useEffect(() => {
+    setSelected(null);
     load();
-  }, [load, reloadKey]);
+  }, [load]);
 
   const counts = data?.counts || {};
   const groupCounts = data?.group_counts || {};
@@ -311,6 +315,7 @@ export default function SolapiMessageLog({
   const groups = data?.groups || [];
   const rows = view === 'groups' ? groups : items;
   const notConfigured = data && data.configured === false;
+  const hasCounts = data && !notConfigured;
   const summary = counts[audience] || counts.all || { success: 0, pending: 0, failed: 0 };
   const currentPage = pagination.page || page;
 
@@ -318,6 +323,7 @@ export default function SolapiMessageLog({
   const otherCount = view === 'groups' ? groupCounts.other || 0 : counts.other?.total || 0;
   if (otherCount > 0 || audience === 'other') audienceTabs.push({ value: 'other', label: '기타' });
   function audienceCount(value) {
+    if (!hasCounts) return '–';
     return view === 'groups' ? groupCounts[value] ?? 0 : counts[value]?.total ?? 0;
   }
 
@@ -447,7 +453,8 @@ export default function SolapiMessageLog({
         </p>
         {data?.partial ? <p className="solapi-log-notice__warn">건수가 많아 1,500건까지만 표시합니다(일부 누락).</p> : null}
         {notConfigured ? <p className="solapi-log-notice__warn">쏠라피 키가 설정되지 않아 조회할 수 없습니다.</p> : null}
-        {data?.groups_partial ? <p className="solapi-log-notice__warn">쏠라피 요청 목록을 일부만 불러왔습니다(조회 실패 또는 건수 많음). 상태·타입이 비어 있는 줄이 있을 수 있습니다.</p> : null}
+        {data?.groups_partial ? <p className="solapi-log-notice__warn">쏠라피 요청 목록을 일부만 불러왔습니다. 요청 정보가 없는 경우 확인된 메시지 기준으로 표시합니다.</p> : null}
+        {view === 'groups' ? <p>요청별 현황은 해당 요청의 전체 건수이며, 하루 합계는 조회한 날짜·구분의 건별 기록 기준입니다.</p> : null}
       </div>
 
       <div className="solapi-log-chips" role="group" aria-label="필터">
@@ -495,9 +502,19 @@ export default function SolapiMessageLog({
             <span aria-hidden="true">⟳ </span>새로고침
           </button>
           <div className="solapi-log-toolbar__right">
-            <span className="solapi-log-summary" title="필터와 관계없이 이 날짜·구분의 전체 건수">
-              하루 합계 · 성공 {summary.success} · 발송중 {summary.pending} · 실패 {summary.failed}{summary.replaced > 0 ? ` · 문자 대체 ${summary.replaced}` : ''}
-            </span>
+            <div className="solapi-log-summary" title="필터 적용 전 이 날짜·구분의 건별 합계">
+              {hasCounts ? (
+                <>
+                  <div>하루 합계 · 성공 {summary.success} · 발송중 {summary.pending} · 실패 {summary.failed}{summary.replaced > 0 ? ` · 문자 대체 ${summary.replaced}` : ''}</div>
+                  <div>
+                    {view === 'groups' ? '조회 요청' : '조회 결과'} {pagination.total_items}건
+                    {view === 'messages' && data.filtered_counts && Object.keys(filters).length > 0 ? (
+                      <> · 성공 {data.filtered_counts.success} · 발송중 {data.filtered_counts.pending} · 실패 {data.filtered_counts.failed}</>
+                    ) : null}
+                  </div>
+                </>
+              ) : <span>하루 합계 {loading ? '확인 중' : '조회 불가'}</span>}
+            </div>
             <label className="solapi-log-size">
               <span className="solapi-log-sr">쪽 크기</span>
               <select value={pageSize} onChange={(e) => changePageSize(e.target.value)} aria-label="쪽 크기">
@@ -505,14 +522,14 @@ export default function SolapiMessageLog({
               </select>
             </label>
             <nav className="solapi-log-pager" aria-label="쏠라피 발송내역 페이지">
-              <span>{pagination.total_pages > 0 ? `${currentPage} / ${pagination.total_pages}` : '0 / 0'}</span>
+              <span>{hasCounts ? (pagination.total_pages > 0 ? `${currentPage} / ${pagination.total_pages}` : '0 / 0') : '– / –'}</span>
               <button type="button" aria-label="이전 쪽" disabled={currentPage <= 1 || loading} onClick={() => setPage(currentPage - 1)}>‹</button>
               <button type="button" aria-label="다음 쪽" disabled={currentPage >= pagination.total_pages || loading} onClick={() => setPage(currentPage + 1)}>›</button>
             </nav>
           </div>
         </div>
 
-        {loading && !data ? (
+        {loading ? (
           <div className="solapi-log-state" role="status"><div className="solapi-log-spinner" /><strong>불러오는 중</strong></div>
         ) : error ? (
           <div className="solapi-log-state solapi-log-state--error" role="alert">
@@ -520,6 +537,8 @@ export default function SolapiMessageLog({
             <span>{error}</span>
             <button type="button" onClick={() => setReloadKey((k) => k + 1)}>다시 불러오기</button>
           </div>
+        ) : notConfigured ? (
+          <div className="solapi-log-state"><strong>쏠라피 발송내역을 조회할 수 없습니다</strong></div>
         ) : rows.length === 0 ? (
           <div className="solapi-log-state">
             <strong>{loading ? '불러오는 중' : '조회된 내역이 없습니다'}</strong>
@@ -532,7 +551,7 @@ export default function SolapiMessageLog({
         )}
       </div>
 
-      {selected ? (
+      {selected && data ? (
         <SolapiMessageDetail
           item={selected}
           group={data?.group_map?.[selected.group_id] || null}

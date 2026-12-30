@@ -63,6 +63,15 @@ test('failed = sentFailed + registeredFailed, 출처·상태 이름', () => {
   assert.equal(row.audience, null);
 });
 
+test('전체 요청 실패·발송 0건이면 실패 숫자를 접수 건수와 일치시킨다', () => {
+  const [row] = buildGroupRows([slimGroup(rawGroup('GFAILED', {
+    status: 'FAILED', count: { total: 3, sentTotal: 0, sentPending: 1 },
+  }))], []);
+  assert.equal(row.failed, 3);
+  assert.equal(row.success, 0);
+  assert.equal(row.pending, 0);
+});
+
 test('날짜 범위 밖 그룹 제외', async () => {
   const f = fakeFetch([{ groupList: {
     a: rawGroup('A'), b: rawGroup('B', { dateCreated: '2026-11-10T14:59:00.000Z' }), c: rawGroup('C', { dateCreated: '2026-11-11T15:00:00.000Z' }),

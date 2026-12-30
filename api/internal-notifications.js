@@ -130,7 +130,7 @@ export async function handleInternalNotifications(req, res, dependencies = {}) {
     args.push(date);
   }
 
-  const selectColumns = `SELECT id, milestone, to_phone, status, recipient_name,
+  const selectColumns = `SELECT id, milestone, channel, to_phone, status, recipient_name,
                  message_subject, message_text, created_at,
                  delivery_status_code, delivery_reported_at,
                  delivery_received_at, delivery_checked_at

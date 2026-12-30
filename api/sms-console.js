@@ -1,7 +1,9 @@
 import { cors } from './_lib/cors.js';
 import { enforceSameOriginWrite } from './_lib/accessPolicy.js';
 import { rateLimitCheck } from './_lib/rateLimit.js';
-import { classifyStatus, collapseReplacements, fetchSolapiDay, hasSolapiCredentials } from './_lib/solapiMessageLog.js';
+import { entryStatus, collapseReplacements, fetchSolapiDay, hasSolapiCredentials } from './_lib/solapiMessageLog.js';
+import { fetchSolapiGroupsDay } from './_lib/solapiGroupLog.js';
+import { customerNotifyChannel } from './_lib/notify.js';
 import { matchReviewCampaign } from './_lib/customerReviewCampaigns.js';
 import * as defaultGuard from './_lib/smsConsoleGuard.js';
 import { KAKAO_IMAGE_MAX_BYTES, TEMPLATE_ID_RE, TEMPLATE_LIMITS, validateTemplateInput } from '../shared/smsConsole.js';
@@ -20,19 +22,30 @@ import { readSolapiHealth } from './_lib/solapiHealth.js';
 const RESOURCES = new Set(['overview', 'templates', 'usage', 'categories', 'scope', 'sent', 'usage_sent', 'send', 'text_templates', 'text_template', 'auto_status', 'auto_status_batch', 'auto_meta', 'optouts', 'catchup_preview']);
 const ACTIONS = new Set(['create', 'update', 'rename', 'inspect', 'cancel_inspect', 'delete', 'send', 'text_template_save', 'text_template_delete', 'auto_copy_set', 'send_cancel', 'kakao_image_upload', 'auto_toggle', 'auto_test', 'optout_add', 'optout_delete', 'auto_mark_sent']);
 const USAGE_DAYS = 7;
-const USAGE_TTL_MS = 10 * 60 * 1000;
+const USAGE_TTL_MS = 60 * 1000;
 const DAY_MS = 86400000;
 const STATUS_KEYS = ['APPROVED', 'INSPECTING', 'PENDING', 'REJECTED'];
 // 이 프로그램이 고객 알림톡에 쓰는 템플릿 ID 환경값(api/_lib/notify.js TEMPLATE_ENV 와 같아야 함 — 시험이 확인).
 // 며칠 안 쓰였어도 지우면 주문 접수·제작 시작·포장·출고·일정 변경 알림이 멈추므로 삭제를 막는다.
 export const config = { maxDuration: 90 }; // vercel.json 과 같은 값 — 시험 발송의 통 사이 기다림(설계 22-4)
 export const PROGRAM_TEMPLATE_ENVS =Object.freeze(['SOLAPI_TPL_ORDERED', 'SOLAPI_TPL_STARTED', 'SOLAPI_TPL_PACKED', 'SOLAPI_TPL_SHIPPED', 'SOLAPI_TPL_RESCHEDULED']);
-export function programTemplateIds() {
-  const ids = new Set(PROGRAM_TEMPLATE_ENVS.map(name => String(process.env[name] || '').trim()).filter(Boolean));
-  for (const id of String(process.env.SMS_CONSOLE_PROTECTED_TEMPLATE_IDS || '').split(',')) if (id.trim()) ids.add(id.trim());
+export function programTemplateIds(env = process.env) {
+  const ids = new Set(PROGRAM_TEMPLATE_ENVS.map(name => String(env[name] || '').trim()).filter(Boolean));
+  for (const id of String(env.SMS_CONSOLE_PROTECTED_TEMPLATE_IDS || '').split(',')) if (id.trim()) ids.add(id.trim());
   return ids;
 }
-const markProgramUse = (items, ids) => (items || []).map(item => (ids.has(item?.id) ? { ...item, program_use: true } : item));
+// 삭제 보호 목록은 발송 설정과 별개다. 실제 고객 알림 경로에서 선택될 수 있는 ID만 켜짐으로 표시한다.
+function markProgramUse(items, env) {
+  const ids = programTemplateIds(env);
+  const active = new Set();
+  if (customerNotifyChannel(env) === 'alimtalk' && env.KAKAO_PF_ID && env.POSTGRES_URL) {
+    for (const key of PROGRAM_TEMPLATE_ENVS) {
+      if (key === 'SOLAPI_TPL_SHIPPED' || (key === 'SOLAPI_TPL_STARTED' && env.NOTIFY_STARTED !== '1')) continue;
+      if (env[key]) active.add(String(env[key]).trim());
+    }
+  }
+  return (items || []).map(item => ids.has(item?.id) ? { ...item, program_use: true, program_active: active.has(item.id) } : item);
+}
 
 let usageCache = null; // { at, value }
 let usageInFlight = null;
@@ -50,7 +63,7 @@ function kstDates(nowMs, days) {
 }
 
 // 발송 묶음(종류별 보기용): 같은 7일 훑기에서 문구 묶음을 함께 센다. 본문·이름·전화번호는 남기지 않는다.
-function addSent(sent, entry, nowMs) {
+function addSent(sent, entry, status) {
   const { orig, final } = entry;
   const review = matchReviewCampaign(orig) || matchReviewCampaign(final);
   const text = [orig.text, final.text].filter((t, i, a) => t != null && a.indexOf(t) === i).join('\n');
@@ -58,15 +71,17 @@ function addSent(sent, entry, nowMs) {
     type: orig.type, templateId: orig.kakaoOptions?.templateId || final.kakaoOptions?.templateId || '',
     subject: orig.subject ?? final.subject, text, reviewId: review?.id, customFields: orig.customFields,
   });
-  const group = sent.get(result.key) || { key: result.key, kind: result.kind, sender: result.sender, channels: {}, ad: false, count7: 0, fail7: 0, replaced7: 0, last_ms: 0, audience: result.audience };
+  const group = sent.get(result.key) || { key: result.key, kind: result.kind, sender: result.sender, channels: {}, ad: false, count7: 0, success7: 0, pending7: 0, fail7: 0, replaced7: 0, last_ms: 0, audience: result.audience };
   const channel = normalizeChannel(orig.type);
   group.channels[channel] = (group.channels[channel] || 0) + 1;
   if (result.ad) group.ad = true;
   group.count7 += 1;
-  if (entry.replaced) group.replaced7 += 1;
-  else if (classifyStatus(final, { nowMs }).status === 'failed') group.fail7 += 1;
+  if (entry.replaced || final.replacement) group.replaced7 += 1;
+  if (status === 'success') group.success7 += 1;
+  else if (status === 'failed') group.fail7 += 1;
+  else group.pending7 += 1;
   const at = Date.parse(orig.dateCreated || '');
-  if (Number.isFinite(at) && at > group.last_ms) group.last_ms = at;
+  if (status === 'success' && Number.isFinite(at) && at > group.last_ms) group.last_ms = at;
   sent.set(result.key, group);
 }
 
@@ -75,56 +90,84 @@ function sentGroupList(sent) {
     const channel = Object.entries(group.channels).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
     return {
       key: group.key, kind: group.kind, sender: group.sender, channel, ad: group.ad, count7: group.count7,
-      fail7: group.fail7, replaced7: group.replaced7, last_sent: group.last_ms ? new Date(group.last_ms).toISOString() : null, audience: group.audience,
+      success7: group.success7, pending7: group.pending7, fail7: group.fail7, replaced7: group.replaced7, last_sent: group.last_ms ? new Date(group.last_ms).toISOString() : null, audience: group.audience,
     };
   }).sort((a, b) => b.count7 - a.count7 || a.key.localeCompare(b.key));
 }
 
-async function computeUsage(fetchDay, nowMs, { fresh = false } = {}) {
-  if (!fresh && usageCache && nowMs - usageCache.at >= 0 && nowMs - usageCache.at < USAGE_TTL_MS) return usageCache.value;
-  if (!fresh && usageInFlight) return usageInFlight;
+function addTemplateResult(byTemplate, { orig, final, replaced }, status) {
+  const id = orig.kakaoOptions?.templateId || final.kakaoOptions?.templateId;
+  if (!id || !TEMPLATE_ID_RE.test(id) || Object.hasOwn(Object.prototype, id)) return;
+  const row = byTemplate[id] ??= {
+    count: 0, success: 0, failed: 0, pending: 0, replaced: 0, replaced_success: 0, last_at: null, last_success_at: null,
+  };
+  row.count += 1; // 사용 여부와 삭제 보호에는 성공 외의 시도도 포함한다.
+  row[status] += 1;
+  if (replaced || final.replacement) {
+    row.replaced += 1;
+    if (status === 'success') row.replaced_success += 1;
+  }
+  const at = Date.parse(orig.dateCreated || '');
+  if (!Number.isFinite(at)) return;
+  if (!row.last_at || at > Date.parse(row.last_at)) row.last_at = new Date(at).toISOString();
+  if (status === 'success' && (!row.last_success_at || at > Date.parse(row.last_success_at))) row.last_success_at = new Date(at).toISOString();
+}
+
+async function computeUsage({ fetchDay, fetchGroups }, nowMs, { fresh = false } = {}) {
+  const dates = kstDates(nowMs, USAGE_DAYS);
+  const today = dates[0];
+  if (!fresh && usageCache?.date === today && nowMs - usageCache.at >= 0 && nowMs - usageCache.at < USAGE_TTL_MS) return usageCache.value;
+  if (!fresh && usageInFlight?.date === today) return usageInFlight.work;
   const work = (async () => {
-    const dates = kstDates(nowMs, USAGE_DAYS);
     const byTemplate = {};
     const sent = new Map();
     let partial = false;
     let dayFailed = false;
-    const lastMs = {};
+    let checkedMs = nowMs;
     const readDay = async date => {
       try {
         let day;
-        try { day = await fetchDay(date, { nowMs }); } catch { day = await fetchDay(date, { nowMs }); } // 하루 조회 실패는 1번 더 시도한다
-        if (day?.partial) partial = true;
-        try { for (const entry of collapseReplacements(day?.messages || [])) addSent(sent, entry, nowMs); } catch { /* 묶음 판정 실패가 7일 사용량 셈을 막지 않게 한다 */ }
-        for (const message of day?.messages || []) {
-          if (message?.replacement === true) continue;
-          const id = message?.kakaoOptions?.templateId;
-          if (!id) continue;
-          const entry = byTemplate[id] || (byTemplate[id] = { count: 0, last_at: null });
-          entry.count += 1;
-          const at = Date.parse(message.dateCreated || '');
-          if (Number.isFinite(at) && at > (lastMs[id] || 0)) { lastMs[id] = at; entry.last_at = new Date(at).toISOString(); }
+        try { day = await fetchDay(date, { nowMs, fresh }); } catch { day = await fetchDay(date, { nowMs, fresh }); } // 하루 조회 실패는 1번 더 시도한다
+        if (!Array.isArray(day?.messages)) throw new Error('발송 내역 조회 실패');
+        if (day.partial || day.messages.some(message => !message?.messageId)) partial = true;
+        if (date === today && Number.isFinite(Date.parse(day.checked_at))) checkedMs = Date.parse(day.checked_at);
+        const entries = collapseReplacements(day.messages);
+        // 발송 기록처럼 결과가 미정인 그룹은 등록 실패 여부도 확인한다.
+        const pendingGroups = new Set(entries.filter(e => entryStatus(e, nowMs).status === 'pending').map(e => e.final.groupId || e.orig.groupId).filter(Boolean));
+        const failedGroupIds = new Set();
+        if (fetchGroups && pendingGroups.size) {
+          const groups = await fetchGroups(date, { nowMs }).catch(() => null);
+          for (const group of groups?.groups || []) {
+            pendingGroups.delete(group.groupId);
+            if (String(group.status).toUpperCase() === 'FAILED' && group.count?.sentTotal === 0) failedGroupIds.add(group.groupId);
+          }
+          if (pendingGroups.size) partial = true;
+        }
+        for (const entry of entries) {
+          const { status } = entryStatus(entry, nowMs, failedGroupIds);
+          addTemplateResult(byTemplate, entry, status);
+          try { addSent(sent, entry, status); } catch { partial = true; }
         }
       } catch { partial = true; dayFailed = true; }
     };
     for (let i = 0; i < dates.length; i += 2) await Promise.all(dates.slice(i, i + 2).map(readDay));
-    if (dayFailed && usageCache) { // 재시도 뒤에도 실패한 날이 있으면 직전 성공 값을 쓰고 오래된 값이라고 표시한다(캐시는 덮지 않는다)
+    if (!fresh && dayFailed && usageCache?.date === today) { // 재시도 뒤에도 실패한 날이 있으면 직전 성공 값을 쓰고 오래된 값이라고 표시한다(캐시는 덮지 않는다)
       const old = usageCache.value;
       const stale = { ...old, stale: true };
       if (old.sent) Object.defineProperty(stale, 'sent', { value: old.sent, enumerable: false });
       return stale;
     }
-    const value = { days: USAGE_DAYS, partial, by_template: byTemplate, checked_at: new Date(nowMs).toISOString() };
+    const value = { days: USAGE_DAYS, partial, by_template: byTemplate, checked_at: new Date(checkedMs).toISOString() };
     // 'sent' 는 usage 응답 모양을 바꾸지 않도록 열거되지 않는 칸으로만 붙인다(resource=sent 가 같은 훑기 결과를 재사용).
     Object.defineProperty(value, 'sent', { value: sent, enumerable: false });
-    if (!fresh) usageCache = { at: nowMs, value };
+    if (!fresh && (!usageCache || checkedMs >= usageCache.at)) usageCache = { date: today, at: checkedMs, value };
     return value;
   })();
-  if (!fresh) usageInFlight = work;
+  if (!fresh) usageInFlight = { date: today, work };
   try {
     return await work;
   } finally {
-    if (usageInFlight === work) usageInFlight = null;
+    if (usageInFlight?.work === work) usageInFlight = null;
   }
 }
 
@@ -213,16 +256,16 @@ async function handleGet(req, res, ctx) {
   try {
     if (resource === 'usage') {
       if (!configured) return res.status(200).json({ configured: false, days: USAGE_DAYS, partial: false, by_template: {}, checked_at });
-      return res.status(200).json({ configured: true, ...(await computeUsage(ctx.fetchDay, nowMs)) });
+      return res.status(200).json({ configured: true, ...(await computeUsage(ctx, nowMs)) });
     }
     if (resource === 'sent') {
       if (!configured) return res.status(200).json({ configured: false, days: USAGE_DAYS, partial: false, groups: [], checked_at });
-      const usage = await computeUsage(ctx.fetchDay, nowMs);
-      return res.status(200).json({ configured: true, days: USAGE_DAYS, partial: usage.partial, groups: sentGroupList(usage.sent), checked_at: usage.checked_at });
+      const usage = await computeUsage(ctx, nowMs);
+      return res.status(200).json({ configured: true, days: USAGE_DAYS, partial: usage.partial, ...(usage.stale ? { stale: true } : {}), groups: sentGroupList(usage.sent), checked_at: usage.checked_at });
     }
     if (resource === 'usage_sent') {
       if (!configured) return res.status(200).json({ configured: false, days: USAGE_DAYS, partial: false, by_template: {}, groups: [], checked_at });
-      const usage = await computeUsage(ctx.fetchDay, nowMs);
+      const usage = await computeUsage(ctx, nowMs);
       return res.status(200).json({
         configured: true, days: USAGE_DAYS, partial: usage.partial,
         ...(usage.stale ? { stale: true } : {}),
@@ -263,7 +306,7 @@ async function handleGet(req, res, ctx) {
       ]);
       let ataUnit = null;
       try { ataUnit = getSendProvider()?.estimateKakao?.({ count: 1 }, deps.env || process.env)?.unit ?? null; } catch { ataUnit = null; }
-      return res.status(200).json({ configured: true, write, ata_unit: ataUnit, targets: listed.targets || [], items: markProgramUse(listed.items, programTemplateIds()),
+      return res.status(200).json({ configured: true, write, ata_unit: ataUnit, targets: listed.targets || [], items: markProgramUse(listed.items, deps.env || process.env),
         counts: listed.counts || emptyCounts(), unresolved_groups: listed.unresolved_groups || 0, checked_at });
     }
     // scope: 진단용(이름·내용 없음)
@@ -358,7 +401,7 @@ async function handlePost(req, res, ctx) {
     if (action === 'delete') {
       if (typeof body.confirmName !== 'string' || body.confirmName !== template.name) return fail(res, 400, '템플릿 이름을 정확히 입력해 주세요.');
       if (programTemplateIds().has(id)) return fail(res, 409, '이 프로그램의 고객 알림(주문 접수·제작 시작·포장·출고·일정 변경)에 쓰는 템플릿이라 지울 수 없습니다.');
-      const usage = await computeUsage(ctx.fetchDay, nowMs, { fresh: true });
+      const usage = await computeUsage(ctx, nowMs, { fresh: true });
       const count = usage.by_template[id]?.count || 0;
       if (count > 0) return fail(res, 409, `최근 7일 동안 ${count}건 발송된 템플릿입니다. 이 템플릿을 쓰는 자동 발송(쏠라피 자동화·프로그램 알림)을 먼저 끄세요.`);
       if (usage.partial) return fail(res, 409, '발송 사용 여부를 확인하지 못해 삭제할 수 없습니다. 잠시 후 다시 시도하세요.');
@@ -520,6 +563,7 @@ export async function handleSmsConsole(req, res, deps = {}) {
   }
   if (!kakao) kakao = await import('./_lib/kakaoTemplates.js');
   const ctx = { deps, kakao, guard, nowMs, opts: { fetchImpl: deps.fetchImpl, nowMs },
+    fetchGroups: deps.fetchSolapiGroupsDay || (deps.fetchSolapiDay ? null : (date, o) => fetchSolapiGroupsDay(date, { fetchImpl: deps.fetchImpl, ...o })),
     fetchDay: deps.fetchSolapiDay || ((date, o) => fetchSolapiDay(date, { fetchImpl: deps.fetchImpl, ...o })) };
   return req.method === 'GET' ? handleGet(req, res, ctx) : handlePost(req, res, ctx);
 }

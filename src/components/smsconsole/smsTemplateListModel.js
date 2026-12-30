@@ -49,7 +49,9 @@ export function buildSmsItems(overview) {
 }
 
 // 외부 발송 집계는 실패까지 포함하고, 자체 알림은 이미 성공 건수만 집계한다.
-export const isInUse = (item) => (item?.count ?? 0) > (item?.external ? (item.fail ?? item.failedCount ?? 0) : 0);
+export const isInUse = (item) => item?.external && item.successCount != null
+  ? item.successCount > 0
+  : (item?.count ?? 0) > (item?.external ? (item.fail ?? item.failedCount ?? 0) : 0);
 
 // 최근 7일 건수 많은 순, 같으면 카탈로그 순서
 export function sortSmsItems(items) {
@@ -138,8 +140,9 @@ const orNull = (group, sentKnown) => (group ? group.count7 : (sentKnown ? 0 : nu
 
 // 카탈로그 카드에 종류·보내는 곳을 더하고, 보낸 묶음·외부 문구 표의 문자 항목을 같은 모양의 카드로 합친다. 같은 key 는 한 카드.
 export function buildKindedItems(overview, sent = null, externals = EXTERNAL_TEMPLATES) {
-  const sentKnown = Array.isArray(sent);
-  const sentMap = sentMapOf(sent);
+  const groups = Array.isArray(sent) ? sent : sent?.groups;
+  const sentKnown = Array.isArray(groups) && sent?.configured !== false && !sent?.partial && !sent?.stale;
+  const sentMap = sentMapOf(groups);
   const seen = new Set();
   const out = [];
   for (const item of buildSmsItems(overview)) {
@@ -149,6 +152,7 @@ export function buildKindedItems(overview, sent = null, externals = EXTERNAL_TEM
       ...item, key: item.id, kind: kindOfCatalogId(item.id), sender: SENDERS.program, ad: false, active: true, channel: '',
       lastSentAt: item.lastSentAt || sentGroup?.last_sent || '',
       failedCount: item.failedCount || Number(sentGroup?.fail7) || 0,
+      countScope: String(item.config?.channel || '').includes('알림톡 우선') ? '알림톡·문자' : '',
       body: item.example?.text || '', scenario: '', external: false, who: '', image: '',
     });
   }
@@ -160,6 +164,8 @@ export function buildKindedItems(overview, sent = null, externals = EXTERNAL_TEM
       id: entry.key, key: entry.key, name: entry.name, audience: { id: entry.audience === '직원' ? 'staff' : 'customer', label: entry.audience || '고객' },
       trigger: entry.trigger || '', count: orNull(sentGroup, sentKnown),
       lastSentAt: sentGroup?.last_sent || '', failedCount: Number(sentGroup?.fail7) || 0,
+      successCount: sentGroup?.success7 ?? null, pendingCount: sentGroup?.pending7 ?? null,
+      countIncomplete: sent?.stale ? '이전 조회 결과' : sent?.partial ? '일부 조회 결과' : '',
       policy: null, config: null, example: null,
       order: 1000 + index, make_on: entry.make_on, make_last_run: entry.make_last_run, kind: entry.kind, sender: entry.sender, ad: Boolean(entry.ad || sentGroup?.ad), active: entry.active !== false,
       channel: entry.channel, body: entry.body || '', scenario: entry.scenario || '', external: true, who: entry.who || '', image: entry.image || '',
@@ -173,6 +179,8 @@ export function buildKindedItems(overview, sent = null, externals = EXTERNAL_TEM
       id: group.key, key: group.key, name: group.kind === UNCLASSIFIED ? unclassifiedName(group.key) : group.key,
       audience: { id: 'customer', label: group.audience || '고객' }, trigger: '', count: group.count7,
       lastSentAt: group.last_sent || '', failedCount: Number(group.fail7) || 0,
+      successCount: group.success7 ?? null, pendingCount: group.pending7 ?? null,
+      countIncomplete: sent?.stale ? '이전 조회 결과' : sent?.partial ? '일부 조회 결과' : '',
       policy: null, config: null, example: null,
       order: 2000 + (extra += 1), kind: group.kind, sender: group.sender, ad: Boolean(group.ad), active: true, channel: group.channel,
       body: '', scenario: '', external: true, who: '', image: '',

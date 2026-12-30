@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { fetchSmsConsole, postSmsConsole } from '../../api/smsConsole.js';
-import { allVariablesFilled, buildRecipients, fillTemplateContent, groupTexts, sendButtonLabel, lockedLine, makeIdempotencyKey, payloadSignature, scheduleInfo, shortKst, shrinkImage, templateVariableNames, textInfo } from './sendPanelModel.js';
+import { allVariablesFilled, buildRecipients, fillTemplateContent, groupTexts, sendButtonLabel, lockedLine, makeIdempotencyKey, manualSendResultText, payloadSignature, scheduleInfo, shortKst, shrinkImage, templateVariableNames, textInfo } from './sendPanelModel.js';
 import { buildSaveBody, imageFromItem } from './smsTextTemplateFormModel.js';
 import { resolvePreviewButtonUrl } from './templateListModel.js';
 import { AutoOffNotice } from './SmsTextTemplateForm.jsx';
@@ -165,7 +165,7 @@ export default function SendPanel({ active = true, template = '', text: textPara
       const body = template ? { recipients, kakao: { templateId: template, variables: values }, dry_run: dryRun, idempotencyKey: keyRef.current.key } : { recipients, text, dry_run: dryRun, idempotencyKey: keyRef.current.key, ...(photo ? { image: { data: photo.data } } : {}), ...(schedule.ok ? { scheduled_at: schedule.text } : {}) };
       const out = await postSmsConsole('send', body);
       if (dryRun) { previewAtRef.current = Date.now(); setPreview({ sig, count: out.count, type: out.type, cost: out.cost, at: out.scheduled_at || '' }); setResult(null); return; }
-      setResult(out);
+      setResult(out.scheduled_at || !schedule.ok ? out : { ...out, scheduled_at: schedule.text });
       setPhoneText(''); setStaffIds([]); setPreview(null);
       if (out.scheduled_at) fetchSmsConsole('send').then(data => setScheduled(data?.scheduled || [])).catch(() => {});
       if (photo) { if (photo.url) URL.revokeObjectURL(photo.url); setImage(null); setImageError(''); }
@@ -182,12 +182,15 @@ export default function SendPanel({ active = true, template = '', text: textPara
   if (!options) return <p className="sms-console-loading" role="status">불러오는 중…</p>;
 
   const smsOnlyTexts = texts.filter(item => !item.auto_ata_template);
+  const shownType = template ? 'ATA' : photo ? 'MMS' : info.type;
+  const estimatedUnit = options.unit_prices?.[shownType];
+  const limits = `1회 최대 ${options.max}명${options.daily != null ? ` / 하루 최대 ${options.daily}건` : ''}`;
 
   return (
     <div className="smsc-send-wrap">
     <div className="smsc-send-header">
       <h2>{template ? '알림톡 직접 보내기' : '직접 보내기'}</h2>
-      <p className="smsc-send-header__sub">수동 · 예약 발송 전용 · <strong>1회 최대 {options.max || 50}명 / 하루 최대 300건</strong> (엑셀 대량 발송 미지원)</p>
+      <p className="smsc-send-header__sub">수동 · 예약 발송 전용 · <strong>{limits}</strong> (엑셀 대량 발송 미지원)</p>
     </div>
     <div className="smsc-send-layout">
     <form className="smsc-send" onSubmit={event => event.preventDefault()} noValidate>
@@ -199,7 +202,7 @@ export default function SendPanel({ active = true, template = '', text: textPara
             {(phoneText || staffIds.length > 0) ? (
               <button type="button" className="smsc-send__clear" onClick={() => { setPhoneText(''); setStaffIds([]); setPreview(null); setResult(null); }}>비우기</button>
             ) : null}
-            <span className={`smsc-send__badge${recipients.length > 0 ? ' is-active' : ''}`}>받는 사람 {recipients.length}명</span>
+            <span className={`smsc-send__badge${recipients.length > 0 ? ' is-active' : ''}`}>{previewOk ? `받는 사람 ${preview.count}명` : `수신 대상 ${recipients.length}개 선택`}</span>
           </div>
         </div>
         <div className="smsc-send__field">
@@ -268,7 +271,8 @@ export default function SendPanel({ active = true, template = '', text: textPara
           <label htmlFor="smsc-send-text">보낼 문자 내용</label>
           <textarea id="smsc-send-text" rows={6} value={text} placeholder="고객이나 직원에게 보낼 문자 내용을 입력하세요" onChange={event => { setText(event.target.value); setResult(null); }} />
           <p className="smsc-send__count">
-            {[...text.trim()].length}자 · {photo ? '사진 문자 (건당 110원)' : (info.type === 'SMS' ? '단문 문자 (건당 18원)' : info.type === 'LMS' ? '장문 문자 (건당 45원)' : '한글 약 45자까지 단문 18원 · 초과 시 장문 45원')}
+            {[...text.trim()].length}자 · {photo ? '사진 문자' : (info.type ? typeText(info.type) : '한글 약 45자까지 단문 · 초과 시 장문')}
+            {estimatedUnit != null ? ` (예상 건당 ${wonText(estimatedUnit)})` : ''}
             {info.tooLong ? ' · 글자 수가 너무 깁니다' : ''}
           </p>
         </div>
@@ -304,7 +308,7 @@ export default function SendPanel({ active = true, template = '', text: textPara
           <h3>언제 보낼까요?</h3>
         </div>
         {error ? <p className="smsc-send__server" role="alert">{error}</p> : null}
-        {result ? <p className="smsc-send__result" role="status">성공 {result.success}건 · 실패 {result.fail}건{result.message ? ` · ${result.message}` : ''}</p> : null}
+        {result ? <p className="smsc-send__result" role="status">{manualSendResultText(result)}</p> : null}
         {!template && !locked ? (
           <div className="smsc-send__row">
             <label className="smsc-send__choice"><input type="checkbox" checked={scheduleOn} onChange={event => { setScheduleOn(event.target.checked); setResult(null); }} /><span>지금 바로 안 보내고 예약 발송하기</span></label>
@@ -323,7 +327,7 @@ export default function SendPanel({ active = true, template = '', text: textPara
           <ul className="smsc-send__scheduled">
             {scheduled.map(item => (
               <li key={item.id}>
-                <span>{shortKst(item.at)} · {item.count}명 · {typeText(item.type)}</span>
+                <span>{shortKst(item.at)} · 요청 {item.count}명 · {typeText(item.type)}</span>
                 <button type="button" className="smsc-send__btn smsc-send__btn--small" onClick={() => cancelSchedule(item.id)}>취소</button>
               </li>
             ))}
@@ -336,7 +340,7 @@ export default function SendPanel({ active = true, template = '', text: textPara
       <div className="smsc-send__labelrow">
         <strong className="smsc-send__asidetitle">수신 미리보기</strong>
         <span className="smsc-send__badge">
-          {recipients.length > 0 ? `${recipients.length}명` : '수신자 미선택'} · {template ? '알림톡' : (photo ? '사진 문자' : (info.type ? typeText(info.type) : '문자'))}
+          {previewOk ? `${preview.count}명` : recipients.length > 0 ? `${recipients.length}개 선택` : '수신자 미선택'} · {template ? '알림톡' : (photo ? '사진 문자' : (info.type ? typeText(info.type) : '문자'))}
         </span>
       </div>
       <div className="smsc-send__phone">
@@ -379,9 +383,9 @@ export default function SendPanel({ active = true, template = '', text: textPara
       <div className="smsc-send__guide">
         <strong>발송 전 확인</strong>
         <ul>
-          <li><strong>보내는 방식</strong>: {template ? '알림톡 (건당 13원)' : (photo ? '사진 문자 (건당 110원)' : (info.type === 'SMS' ? '단문 문자 (건당 18원)' : '장문 문자 (건당 45원)'))}</li>
-          <li><strong>발송 한도</strong>: 1회 최대 {options.max || 50}명 · 하루 최대 300건</li>
-          <li><strong>안전 확인</strong>: <code>보내기</code>를 누르면 예상 비용이 먼저 뜨고, 한 번 더 눌러야 실제 발송됩니다.</li>
+          <li><strong>보내는 방식</strong> {typeText(shownType) || '문자'}{estimatedUnit != null ? ` (예상 건당 ${wonText(estimatedUnit)})` : ''}</li>
+          <li><strong>발송 한도</strong> {limits}</li>
+          <li><strong>안전 확인</strong> <code>보내기</code>를 누르면 예상 비용이 먼저 뜨고, 한 번 더 눌러야 실제 발송됩니다.</li>
         </ul>
       </div>
     </aside>

@@ -66,16 +66,14 @@ export function defaultStatusFilter(pills, selectedId = '', usage = null, sent =
 
 // usage = { by_template, partial } 또는 null(조회 실패·아직 없음)
 export function usageKnown(usage) {
-  return Boolean(usage && typeof usage === 'object' && usage.by_template && typeof usage.by_template === 'object');
+  return Boolean(usage?.configured !== false && !usage?.partial && !usage?.stale && usage?.by_template && typeof usage.by_template === 'object');
 }
 
-// 최근 7일 발송 건수. 모르면 null. 일부만 조회됐고(partial) 0건이면 모르는 것으로 본다.
+// 삭제 보호용 시도 건수. 성공 건수와 분리하고, 조회가 불완전하면 사용 여부도 미확인으로 둔다.
 export function usageCount(usage, id) {
   if (!usageKnown(usage)) return null;
   const row = usage.by_template[id];
-  const count = Number(row?.count) || 0;
-  if (count === 0 && usage.partial) return null;
-  return count;
+  return Number(row?.count) || 0;
 }
 
 // 최근 7일 내 가장 최근 발송 시각(ISO 문자열). 없으면 ''
@@ -90,11 +88,32 @@ export function usageFail(templateId, sent = null) {
   return Math.max(0, Number(group?.fail7) || 0);
 }
 
-// 최근 7일 성공 건수(사용 건수 - 실패 건수). 사용 건수를 모르면 null. '발송 중'·켜짐 판정은 이 값이 0 보다 클 때만 쓴다.
+// 동일한 분류의 문자와 다른 템플릿은 섞지 않는다. 예전 응답에만 기존 계산을 적용한다.
 export function usageSuccess(usage, id, sent = null) {
   const count = usageCount(usage, id);
   if (count === null) return null;
-  return Math.max(0, count - usageFail(id, sent));
+  const success = usage.by_template[id]?.success;
+  return Number.isFinite(success) ? success : Math.max(0, count - usageFail(id, sent));
+}
+
+const EMPTY_DELIVERY = Object.freeze({
+  total: 0, success: 0, failed: 0, pending: 0, replaced: 0, replaced_success: 0,
+  customer_success: 0, staff_success: 0, other_success: 0, last_success_at: null,
+});
+
+// 전체 내역의 '오늘'과 7일 조회는 각각 완전한 응답이 있을 때만 0건을 확정한다.
+export function templateDeliveryStats(usage, dayLog, id, nowMs = Date.now()) {
+  const kstDay = ms => new Date(ms + 9 * 3600000).toISOString().slice(0, 10);
+  const today = kstDay(nowMs);
+  const dayRow = dayLog?.configured && !dayLog.partial && !dayLog.stale && dayLog.date === today && dayLog.template_counts
+    ? (dayLog.template_counts[id] ?? EMPTY_DELIVERY) : null;
+  const day = dayLog?.groups_partial && dayRow?.pending ? null : dayRow;
+  const checked = Date.parse(usage?.checked_at);
+  const row = usageKnown(usage) && (!Number.isFinite(checked) || kstDay(checked) === today)
+    ? (usage.by_template[id] ?? EMPTY_DELIVERY) : null;
+  const week = Number.isFinite(row?.success) ? { ...row, total: row.count ?? row.total } : null;
+  const lastSuccess = [day?.last_success_at, week?.last_success_at].filter(Boolean).sort((a, b) => Date.parse(b) - Date.parse(a))[0] || '';
+  return { day, week, lastSuccess };
 }
 
 // 실패 배지: { tone:'danger', text:'실패 n' } 또는 null
@@ -233,10 +252,13 @@ export function buttonLinksOf(buttons, vars = {}) {
 // 알림톡(ATA) 목록 카드·상세 헤더·발송 중 집계 공용 신호등 판정:
 // '켜짐'은 실제 발송 배선(제작현황 프로그램 알림, 켜진 DB 자동발송) 또는 최근 7일 성공 발송이 확인된 승인 템플릿에만 부여한다.
 export function ataLightState(item, { linkedCount = 0, activeLinkedCount = 0, cardExtras = null, usage = null, sent = null } = {}) {
-  if (!item || item.status !== 'APPROVED' || Boolean(cardExtras && cardExtras.off)) {
+  if (!item || item.status !== 'APPROVED' || (cardExtras?.off && !linkedCount)) {
     return { tone: 'off', label: '꺼짐', detailLabel: '꺼짐', active: false };
   }
-  if (linkedCount > 0 && !item.program_use && !cardExtras) {
+  if (item.program_use && item.program_active === true) {
+    return { tone: 'on', label: '켜짐', detailLabel: '켜짐', active: true };
+  }
+  if (linkedCount > 0) {
     if (activeLinkedCount > 0) {
       return {
         tone: 'on',
@@ -247,31 +269,29 @@ export function ataLightState(item, { linkedCount = 0, activeLinkedCount = 0, ca
     }
     return { tone: 'off', label: '꺼짐', detailLabel: '꺼짐', active: false };
   }
+  if (item.program_use && item.program_active === false) {
+    return { tone: 'off', label: '알림톡 꺼짐', detailLabel: '알림톡 꺼짐', active: false };
+  }
   if (item.program_use) {
     return { tone: 'on', label: '켜짐', detailLabel: '켜짐', active: true };
   }
-  const used = usageSuccess(usage, item.id, sent);
+  const recentSuccess = usageSuccess(usage, item.id, sent);
   const rawCount = usageCount(usage, item.id);
-  const fail7 = usageFail(item.id, sent);
-  const extSuccess = cardExtras && cardExtras.count7 !== null
-    ? Math.max(0, (Number(cardExtras.count7) || 0) - fail7)
-    : null;
-  const recentSuccess = used !== null ? Math.max(used, extSuccess ?? 0) : extSuccess;
+  if (usage?.by_template?.[item.id]?.pending > 0 && !recentSuccess && usageKnown(usage)) {
+    return { tone: 'part', label: '결과 대기', detailLabel: '결과 대기', active: false };
+  }
   if (recentSuccess !== null && recentSuccess > 0) {
     // 최근 내역만 있는 경우 외부 서비스의 현재 설정까지 확인한 것은 아니다.
     return { tone: 'on', label: '최근 발송 기록', detailLabel: '최근 발송 기록', active: true };
   }
-  if (((rawCount ?? 0) > 0 || (cardExtras && (Number(cardExtras.count7) || 0) > 0)) && (recentSuccess ?? 0) === 0) {
+  if (rawCount > 0 && recentSuccess === 0) {
     return { tone: 'part', label: '최근 실패뿐', detailLabel: '최근 실패뿐', active: false };
   }
-  if (cardExtras) {
-    return recentSuccess === null
-      ? { tone: 'unknown', label: '확인 중', detailLabel: '확인 중', active: false }
-      : { tone: 'unknown', label: '확인 안 됨', detailLabel: '확인 안 됨', active: false };
+  if (recentSuccess === null) {
+    const label = usage === null ? '확인 중' : '확인 못 함';
+    return { tone: 'unknown', label, detailLabel: label, active: false };
   }
-  if (used === null) {
-    return { tone: '', label: '', detailLabel: '확인 중', active: false };
-  }
+  if (cardExtras) return { tone: 'unknown', label: '확인 안 됨', detailLabel: '확인 안 됨', active: false };
   return { tone: 'off', label: '꺼짐', detailLabel: '꺼짐', active: false };
 }
 
@@ -332,7 +352,7 @@ export function readOnlyKakaoItems(templates, sent = null, { status = 'all', que
       id: entry.key, name: entry.name, sender: entry.sender, kind: entry.kind, audience: entry.audience || '고객', channel: entry.channel, ad: Boolean(entry.ad || group?.ad),
       active: entry.active !== false, count: group ? group.count7 : (sentKnown ? 0 : null), trigger: entry.trigger || '', scenario: entry.scenario || '',
       body: entry.body || '', image: entry.image || '', who: entry.who || '', order: index,
-      lastSentAt: group?.last_sent || '',
+      lastSentAt: group?.last_sent || '', successCount: group?.success7 ?? null, pendingCount: group?.pending7 ?? null,
       fail: group ? Number(group.fail7) || 0 : 0, external: true, make_on: entry.make_on, make_last_run: entry.make_last_run,
     });
   });
@@ -344,14 +364,14 @@ export function readOnlyKakaoItems(templates, sent = null, { status = 'all', que
     out.push({
       id: group.key, name: group.kind === UNCLASSIFIED ? unclassifiedName(group.key) : group.key, sender: group.sender, kind: group.kind, audience: group.audience || '',
       channel: group.channel, ad: Boolean(group.ad), active: true, count: group.count7, trigger: '', scenario: '', body: '', order: 1000 + (extra += 1),
-      lastSentAt: group.last_sent || '',
+      lastSentAt: group.last_sent || '', successCount: group.success7 ?? null, pendingCount: group.pending7 ?? null,
       fail: Number(group.fail7) || 0, external: true,
     });
   }
   const q = String(query || '').trim().toLowerCase();
   const qNoSpace = q.replace(/\s+/g, '');
   return out
-    .filter((item) => (status === 'in_use' ? (item.count ?? 0) - (item.fail ?? 0) > 0 : true))
+    .filter((item) => (status === 'in_use' ? (item.successCount ?? ((item.count ?? 0) - (item.fail ?? 0))) > 0 : true))
     .filter((item) => {
       if (!q) return true;
       const name = item.name.toLowerCase();

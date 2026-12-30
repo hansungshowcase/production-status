@@ -329,7 +329,8 @@
   border-radius: 4px;
   font-size: 11.5px;
   font-weight: 700;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .customer-sms-ch.is-bms { background: #f5f3ff; color: #6d28d9; border: 1px solid #ddd6fe; }
 .customer-sms-ch.is-ata { background: #fef9e7; color: #8a5a00; border: 1px solid #fde68a; }
@@ -393,6 +394,7 @@
 }
 
 .customer-sms-item__heading > div {
+  min-width: 0;
   display: flex;
   align-items: center;
   flex-wrap: wrap;

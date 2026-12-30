@@ -1092,12 +1092,13 @@ export async function eventStatus(db, template, { nowMs = Date.now(), env = proc
   const today = kstDate(nowMs);
   const sums = (await db.execute({ sql: "SELECT status, COUNT(*) AS n, MAX(kst_date) AS last FROM sms_event_sends WHERE template_id = ? AND COALESCE(reason, '') <> 'make_migrated' GROUP BY status", args: [id] })).rows || [];
   const count = status => Number(sums.find(row => row.status === status)?.n) || 0;
-  const rows7 = (await db.execute({ sql: "SELECT status, COUNT(*) AS n FROM sms_event_sends WHERE template_id = ? AND status IN ('sent', 'failed') AND kst_date >= ? GROUP BY status", args: [id, addDays(today, -6)] })).rows || [];
+  const rows7 = (await db.execute({ sql: "SELECT status, COUNT(*) AS n, COUNT(*) FILTER (WHERE kst_date = ?) AS today_n FROM sms_event_sends WHERE template_id = ? AND status IN ('sent', 'failed') AND kst_date >= ? AND kst_date <= ? AND COALESCE(reason, '') <> 'make_migrated' GROUP BY status", args: [today, id, addDays(today, -6), today] })).rows || [];
   const sent7 = Number(rows7.find(row => row.status === 'sent')?.n) || 0;
   const failed7 = Number(rows7.find(row => row.status === 'failed')?.n) || 0;
+  const sentToday = Number(rows7.find(row => row.status === 'sent')?.today_n) || 0;
   const todayTargets = (await pending(db, template, { nowMs, staff, preview: previewMode(template) })).length;
   const body = {
-    enabled: template.auto_enabled && autoOn(env), no_provider: eventNoProvider(template, env), ata_backoff: Boolean(isAtaTemplate(template) && template.auto_ata_fail_at && Date.parse(template.auto_ata_fail_at) > nowMs), failed_7d: failed7, auto_skip_reason: template.auto_skip_reason || '', cron_last_run: await cronLastRun(db), days: 0, start_date: '', today_targets: todayTargets, sent_7d: sent7, sent_total: count('sent'),
+    enabled: template.auto_enabled && autoOn(env), no_provider: eventNoProvider(template, env), ata_backoff: Boolean(isAtaTemplate(template) && template.auto_ata_fail_at && Date.parse(template.auto_ata_fail_at) > nowMs), failed_7d: failed7, auto_skip_reason: template.auto_skip_reason || '', cron_last_run: await cronLastRun(db), days: 0, start_date: '', today_targets: todayTargets, sent_today: sentToday, sent_7d: sent7, sent_total: count('sent'),
     catchup_paused: Boolean(template.auto_catchup_paused), catchup_error: template.auto_catchup_paused ? String(template.auto_catchup_error || '') : '', failed_total: count('failed'), uncertain_total: count('uncertain') + count('claimed'), last_sent_date: sums.find(row => row.status === 'sent')?.last || '',
     enable_blocked_reason: eventBlockedReason(template) || (template.auto_kind === 'member_joined' && !(await cafe24Connected(db, env)) ? 'cafe24_not_connected' : '') || (isLeadKind(template.auto_kind) && !(await leadSourcesConnected(db, env)) ? 'lead_source_not_connected' : '') || eventWarnReason(template),
   };

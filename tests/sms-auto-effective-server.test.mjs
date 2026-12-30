@@ -11,7 +11,7 @@ const NOW = Date.parse('2026-11-20T01:00:00Z');
 const ENV = { SMS_SENDER: '0212345678' };
 const reset = () => { _resetEventSchemaForTest(); _resetAutoSchemaForTest(); _resetTextTemplateSchemaForTest(); _resetManualSendSchemaForTest(); };
 
-function fakeDb({ rows7 = [] } = {}) {
+function fakeDb({ rows7 = [], records = null } = {}) {
   const state = { sql: [], skips: [], clears: 0, nextId: 1, sends: [] };
   return {
     state,
@@ -21,7 +21,19 @@ function fakeDb({ rows7 = [] } = {}) {
       if (/^(CREATE TABLE|CREATE UNIQUE INDEX|ALTER TABLE)/.test(t)) return { rows: [] };
       if (t.startsWith('SELECT conname FROM pg_constraint') || t.startsWith('SELECT phone_hash FROM sms_optouts')) return { rows: [] };
       if (t.startsWith('SELECT status, COUNT(*) AS n, MAX(kst_date)')) return { rows: [{ status: 'sent', n: 5, last: '2026-11-19' }] };
-      if (t.startsWith('SELECT status, COUNT(*) AS n FROM sms_event_sends') && t.includes('GROUP BY status')) return { rows: rows7 };
+      if (t.startsWith('SELECT status, COUNT(*) AS n, COUNT(*) FILTER') && t.includes('FROM sms_event_sends') && t.includes('GROUP BY status')) {
+        state.recentArgs = args;
+        if (!records) return { rows: rows7 };
+        const [today, templateId, start, end] = args;
+        const by = {};
+        for (const r of records.filter(x => x.template_id === templateId && ['sent', 'failed'].includes(x.status)
+          && x.kst_date >= start && x.kst_date <= end && x.reason !== 'make_migrated')) {
+          by[r.status] ||= { status: r.status, n: 0, today_n: 0 };
+          by[r.status].n += 1;
+          if (r.kst_date === today) by[r.status].today_n += 1;
+        }
+        return { rows: Object.values(by) };
+      }
       if (t.startsWith('UPDATE sms_text_templates SET auto_skip_reason = ?')) { state.skips.push({ why: args[0], id: args[1] }); return { rows: [{ id: args[1] }] }; }
       if (t.startsWith('UPDATE sms_text_templates SET auto_skip_reason = NULL WHERE id = ?')) { state.skipClears = (state.skipClears || 0) + 1; return { rows: [{ id: args[0] }] }; }
       if (t.startsWith('UPDATE sms_text_templates SET auto_ata_fail_at = NULL, auto_skip_reason = NULL')) { state.clears += 1; return { rows: [{ id: args[0] }] }; }
@@ -34,10 +46,11 @@ const tpl = (extra = {}) => ({ id: 41, name: '시험', body: '안녕하세요 #{
 
 test('eventStatus 응답에 실제 발송 판정 필드가 있다', async () => {
   reset();
-  const db = fakeDb({ rows7: [{ status: 'sent', n: 2 }, { status: 'failed', n: 9 }] });
+  const db = fakeDb({ rows7: [{ status: 'sent', n: 2, today_n: 1 }, { status: 'failed', n: 9, today_n: 3 }] });
   const out = await eventStatus(db, tpl({ auto_skip_reason: '잔액 부족: 필요 300원, 잔액 250원' }), { nowMs: NOW, env: ENV });
   for (const key of ['effective', 'blocked', 'no_provider', 'ata_backoff', 'failed_7d', 'auto_skip_reason']) assert.ok(key in out.body, key);
   assert.equal(out.body.failed_7d, 9); assert.equal(out.body.sent_7d, 2);
+  assert.equal(out.body.sent_today, 1);
   assert.equal(out.body.auto_skip_reason, '잔액 부족: 필요 300원, 잔액 250원');
   assert.equal(out.body.effective, false); assert.ok(out.body.blocked);
   assert.equal(typeof out.body.no_provider, 'boolean');
@@ -58,6 +71,25 @@ test('eventStatus: 7일 집계는 쿼리 1번(GROUP BY)이다', async () => {
   const db = fakeDb();
   await eventStatus(db, tpl(), { nowMs: NOW, env: ENV });
   assert.equal(db.state.sql.filter(s => s.includes('FROM sms_event_sends') && s.includes('kst_date >= ?') && s.includes('GROUP BY status')).length, 1);
+});
+
+test('eventStatus: KST 자정 경계에서 7일·오늘 처리 집계와 남은 대상 분리', async () => {
+  reset();
+  const db = fakeDb({ records: [
+    ['2026-11-13', 'sent'], ['2026-11-14', 'sent'], ['2026-11-19', 'sent'], ['2026-11-20', 'sent'],
+    ['2026-11-21', 'sent'], ['2026-11-20', 'sent', 'make_migrated'], ['2026-11-18', 'sent', 'make_migrated'],
+    ['2026-11-13', 'failed'], ['2026-11-14', 'failed'], ['2026-11-20', 'failed'], ['2026-11-21', 'failed'],
+    ['2026-11-20', 'failed', 'make_migrated'], ['2026-11-20', 'uncertain'], ['2026-11-20', 'claimed'],
+  ].map(([kst_date, status, reason]) => ({ template_id: 41, kst_date, status, reason })) });
+  const { body } = await eventStatus(db, tpl(), { nowMs: Date.parse('2026-11-19T15:00:00Z'), env: ENV });
+  assert.equal(body.today_targets, 0);
+  assert.equal(body.sent_today, 1);
+  assert.equal(body.sent_7d, 3);
+  assert.equal(body.failed_7d, 2);
+  assert.deepEqual(db.state.recentArgs, ['2026-11-20', 41, '2026-11-14', '2026-11-20']);
+  const query = db.state.sql.filter(s => s.includes('FROM sms_event_sends') && s.includes('AS today_n'));
+  assert.equal(query.length, 1);
+  assert.match(query[0], /kst_date >= \? AND kst_date <= \? AND COALESCE\(reason, ''\) <> 'make_migrated'/);
 });
 
 test('제공사 없음으로 건너뛰면 사유가 DB 에 1번 기록된다', async () => {

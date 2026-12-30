@@ -57,7 +57,7 @@ function LoadState({ status, empty, error, onRetry, onPrevDay }) {
   return null;
 }
 
-export default function CustomerSmsPanel() {
+export default function CustomerSmsPanel({ onOpenLog } = {}) {
   const [tab, setTab] = useState('history');
   const [date, setDate] = useState(todayInKst);
   const [kind, setKind] = useState('');
@@ -124,7 +124,7 @@ export default function CustomerSmsPanel() {
         <div className="customer-sms-intro__copy">
           <h2 id="customer-sms-title">고객 발송 관리</h2>
           <p>
-            고객 안내 발송 결과 및 스마트스토어를 제외한 리뷰 이벤트 대상 확인
+            제작현황 주문·진행 알림 이력 및 스마트스토어를 제외한 기존 리뷰 이벤트 이력·대상 확인
             <span className="customer-sms-intro__notice"> · 실제 수신 결과는 전달 상태를 기준으로 확인합니다.</span>
           </p>
         </div>
@@ -145,7 +145,7 @@ export default function CustomerSmsPanel() {
                 aria-label="이전 날짜"
                 onClick={() => { setDate(shiftYmd(date || today, -1)); setHistoryPage(1); setExpandedId(null); }}
               >‹</button>
-              <input type="date" value={date} onChange={event => { setDate(event.target.value); setHistoryPage(1); setExpandedId(null); }} />
+              <input type="date" value={date} max={today} onChange={event => { setDate(event.target.value); setHistoryPage(1); setExpandedId(null); }} />
               <button
                 type="button"
                 className="customer-sms-day-btn"
@@ -157,11 +157,12 @@ export default function CustomerSmsPanel() {
           </label>
           <label><span>안내 유형</span><select aria-label="안내 유형" value={kind} onChange={event => { setKind(event.target.value); setHistoryPage(1); setExpandedId(null); }}><option value="">전체 유형</option>{history.kinds.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
           <button type="button" disabled={date === todayInKst() && !kind} onClick={() => { setDate(todayInKst()); setKind(''); setHistoryPage(1); setExpandedId(null); }}>조건 초기화</button>
+          {onOpenLog && <button type="button" onClick={() => onOpenLog(date || today)}>고객 쏠라피 전체 내역</button>}
         </div>
         {history.status === 'ready' && history.reviewSync.notice && <p className={`customer-sms-sync-notice is-${history.reviewSync.state}`} role="status"><span>{String(history.reviewSync.notice).replace(/\bSOLAPI\b/g, '쏠라피')}</span>{history.reviewSync.checked_at && <time dateTime={history.reviewSync.checked_at}>확인 {formatCustomerSmsTime(history.reviewSync.checked_at)}</time>}</p>}
-        <div className="customer-sms-summary" aria-label="고객 발송 요약">
-          <div><span>전체</span><strong>{history.counts.total}</strong></div><div className="is-success"><span>수신 완료</span><strong>{history.counts.delivery.received}</strong></div><div className="is-failed"><span>전달 실패</span><strong>{history.counts.delivery.failed}</strong></div><div><span>미발송·확인 중</span><strong>{history.counts.delivery.pending + history.counts.delivery.unknown + history.counts.delivery.not_sent + history.counts.delivery.uncertain}</strong></div>
-        </div>
+        {history.status === 'ready' && <div className="customer-sms-summary" aria-label="표시 범위 고객 발송 요약">
+          <div><span>조회 기록</span><strong>{history.counts.total}</strong></div><div className="is-success"><span>수신 완료</span><strong>{history.counts.delivery.received}</strong></div><div className="is-failed"><span>전달 실패</span><strong>{history.counts.delivery.failed}</strong></div><div><span>미발송·미확정</span><strong>{history.counts.delivery.pending + history.counts.delivery.unknown + history.counts.delivery.not_sent + history.counts.delivery.uncertain}</strong></div>
+        </div>}
         <LoadState
           status={history.status}
           empty={history.items.length === 0}
@@ -175,7 +176,7 @@ export default function CustomerSmsPanel() {
               <section key={cat.key} className="customer-sms-catgroup" aria-label={cat.label}>
                 <h3 className={`customer-sms-cathead customer-sms-cathead--${cat.tone}`}>
                   <span>{cat.label}</span>
-                  <span className="customer-sms-catcount">{cat.items.length}</span>
+                  <span className="customer-sms-catcount">현재 페이지 {cat.items.length}건</span>
                 </h3>
                 <div className="customer-sms-list">
                   {cat.items.map(item => {

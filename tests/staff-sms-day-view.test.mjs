@@ -6,7 +6,7 @@ import test from 'node:test';
 
 function row(id, minute, extra = {}) {
   return {
-    id, milestone: 'internal_overdue_equipment', to_phone: '010****4237', status: 'success',
+    id, milestone: 'internal_overdue_equipment', channel: 'lms', to_phone: '010****4237', status: 'success',
     recipient_name: '이시아 부장', message_subject: `제목 ${id}`, message_text: '본문',
     created_at: `2026-11-11T0${minute}:00:00Z`, delivery_status_code: '4000',
     ...extra,
@@ -53,9 +53,11 @@ test('하루 보기는 건수 집계 없이 그날 기록을 먼저 보낸 순�
   assert.equal(db.calls.length, 1);
   assert.doesNotMatch(db.calls[0].sql, /COUNT\(\*\)/);
   assert.match(db.calls[0].sql, /ORDER BY created_at ASC, id ASC LIMIT \?$/);
+  assert.match(db.calls[0].sql, /SELECT id, milestone, channel,/);
   assert.equal(db.calls[0].args.at(-1), 301);
   assert.match(db.calls[0].sql, /\(created_at AT TIME ZONE 'Asia\/Seoul'\)::date = \?::date/);
   assert.deepEqual(res.body.items.map(item => item.id), [1, 2]);
+  assert.deepEqual(res.body.items.map(item => item.channel), ['lms', 'lms']);
   assert.equal(res.body.truncated, false);
   assert.equal('pagination' in res.body, false);
 });

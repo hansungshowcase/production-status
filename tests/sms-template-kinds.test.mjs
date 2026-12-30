@@ -160,6 +160,20 @@ test('문자 목록 모델: sent 를 못 받으면 외부 카드 건수는 모�
   assert.equal(items.filter(i => !i.external).length, 16);
 });
 
+test('문자 목록 모델: 일부 조회의 누락 카드는 0건이 아니며 조회 범위를 표시한다', () => {
+  const catalog = catalogOverview();
+  catalog.groups[0].items[0].configuration.channel = '알림톡 우선 · 문자 대체';
+  const groups = [{ key: 'review_sns', count7: 4, success7: 0, pending7: 4, channel: 'MMS' }];
+  const items = buildKindedItems(catalog, { configured: true, partial: true, groups });
+  assert.equal(items.find(i => i.id === 'customer_ordered').countScope, '알림톡·문자');
+  assert.equal(items.find(i => i.id === 'caution_notice').count, null);
+  const review = items.find(i => i.id === 'review_sns');
+  assert.equal(review.count, 4);
+  assert.equal(review.successCount, 0);
+  assert.equal(review.countIncomplete, '일부 조회 결과');
+  assert.ok(!kindSections(items, 'in_use').flatMap(section => section.items).some(i => i.id === 'review_sns'));
+});
+
 test('알림톡 모델: 읽기 전용 구역은 목록에 없는 브랜드메시지·친구톡만, 발송 중은 7일 1건 이상만', () => {
   const sent = [
     { key: 'review_blog', kind: '이벤트·혜택', sender: SENDERS.make, channel: 'BMS', count7: 163, replaced7: 94, ad: true },
@@ -218,7 +232,7 @@ test('resource=sent: 묶음 집계·대체발송·가림, usage 응답 모양 �
   assert.equal(byKey.youtube_interview.fail7, 0);
   const unclassified = res.body.groups.find(g => g.kind === '미분류');
   assert.equal(unclassified.fail7, 7);
-  assert.deepEqual(Object.keys(res.body.groups[0]).sort(), ['ad', 'audience', 'channel', 'count7', 'fail7', 'key', 'kind', 'last_sent', 'replaced7', 'sender']);
+  assert.deepEqual(Object.keys(res.body.groups[0]).sort(), ['ad', 'audience', 'channel', 'count7', 'fail7', 'key', 'kind', 'last_sent', 'pending7', 'replaced7', 'sender', 'success7']);
   // 가림: 이름·전화번호 꼴이 응답에 없다
   const json = JSON.stringify(res.body);
   assert.doesNotMatch(json, /홍길동|김철수|박민수/);

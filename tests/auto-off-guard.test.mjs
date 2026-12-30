@@ -61,9 +61,9 @@ test('3. 7일 안에 발송 기록이 있고 지금 꺼진 고객 문구는 현�
   assert.equal(customer.length, 6); // 기존 5종은 그대로
   assert.equal(notificationStatusPresentation(customer[0]).key, 'off'); // 빨강 표시
   const query = db.calls.find(call => call.sql.includes('t.auto_enabled = false'));
-  assert.match(query.sql, /sms_auto_sends WHERE status = 'sent' AND kst_date >= \?/);
-  assert.match(query.sql, /sms_event_sends WHERE status = 'sent' AND kst_date >= \?/);
-  assert.deepEqual(query.args, ['2026-11-13', '2026-11-13']);
+  assert.match(query.sql, /sms_auto_sends WHERE status = 'sent' AND kst_date >= \? AND kst_date <= \?/);
+  assert.match(query.sql, /sms_event_sends WHERE status = 'sent' AND kst_date >= \? AND kst_date <= \?/);
+  assert.deepEqual(query.args, ['2026-11-13', '2026-11-19', '2026-11-13', '2026-11-19']);
 });
 
 test('4. 발송 기록이 없는 꺼진 문구는 경고에 나오지 않는다', async () => {

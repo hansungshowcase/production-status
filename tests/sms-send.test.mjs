@@ -3,7 +3,7 @@ import test from 'node:test';
 import { handleSmsConsole } from '../api/sms-console.js';
 import { _resetManualSendSchemaForTest, sendOptions } from '../api/_lib/smsManualSend.js';
 import { classifyText, getSendProvider } from '../api/_lib/sendProvider.js';
-import { allVariablesFilled, buildRecipients, fillTemplateContent, groupTexts, lockedLine, parsePhoneInput, sendButtonLabel, templateVariableNames, textInfo } from '../src/components/smsconsole/sendPanelModel.js';
+import { allVariablesFilled, buildRecipients, fillTemplateContent, groupTexts, lockedLine, manualSendResultText, parsePhoneInput, sendButtonLabel, templateVariableNames, textInfo } from '../src/components/smsconsole/sendPanelModel.js';
 import { CONSOLE_MENUS, buildConsoleQuery, parseConsoleQuery } from '../shared/smsConsole.js';
 
 const NOW = Date.parse('2026-11-12T03:00:00Z');
@@ -16,6 +16,13 @@ const request = (body, ip = '9.9.9.9') => ({
 });
 const ENV = { SMS_SENDER: '0211112222', SOLAPI_API_KEY: 'k', SOLAPI_API_SECRET: 's' };
 const STAFF = [{ id: 'contact-material', name: '홍길동 부장', phone: '01099998888' }];
+
+test('수동·예약 발송 직후에는 접수 건수와 미확정 결과를 정확히 표시한다', () => {
+  assert.equal(manualSendResultText({ status: 'partial', success: 2, fail: 1 }), '발송 접수 2건 · 접수 실패 1건');
+  assert.equal(manualSendResultText({ status: 'sent', success: 3, fail: 0, scheduled_at: '2026-11-12T13:00' }), '예약 접수 3건 · 접수 실패 0건');
+  assert.match(manualSendResultText({ status: 'uncertain', success: 0, fail: 0 }), /발송 결과를 확인하지 못했습니다/);
+  assert.match(manualSendResultText({ status: 'sending', duplicate: true }), /발송 결과를 확인하지 못했습니다/);
+});
 
 function fakeDb() {
   const rows = new Map();
@@ -127,6 +134,10 @@ test('4. 응답·기록에 번호 전체·이름 없음 (직원 id 로 보내도
   const options = sendOptions({ ...ENV }, STAFF, true);
   assert.equal(JSON.stringify(options).includes('01099998888'), false);
   assert.equal(options.staff[0].tail, '8888');
+  const configured = sendOptions({ ...ENV, SMS_SEND_DAILY_LIMIT: '500', SMS_PRICE_SMS: '21', SMS_PRICE_ATA: '12' }, STAFF, true);
+  assert.equal(configured.daily, 500);
+  assert.equal(configured.unit_prices.SMS, 21);
+  assert.equal(configured.unit_prices.ATA, 12);
 });
 
 test('5. (광고) 로 시작하면 거절', async () => {

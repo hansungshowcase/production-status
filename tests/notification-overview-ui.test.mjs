@@ -20,7 +20,7 @@ const overviewSource = readFileSync(new URL('../api/_lib/notificationOverview.js
 test('자동 알림 현황은 기존 직원 발송내역 위에 독립 컴포넌트로 표시된다', () => {
   assert.match(pageSource, /import NotificationOverview/);
   assert.match(pageSource, /<NotificationOverview group="internal" \/>[\s\S]*<StaffSmsPanel active=/);
-  assert.match(staffSource, /직원 발송 내역/);
+  assert.match(staffSource, /직원 생산·분체 알림 이력/);
   assert.match(componentSource, /data-notification-overview/);
   assert.match(overviewSource, /label: '고객 알림'/);
   assert.match(overviewSource, /label: '사내·관리 알림'/);
@@ -70,6 +70,9 @@ test('규칙 기본 행은 전체 대상을 보이고 조건과 최근 결과는
   assert.match(componentSource, /자세히 보기/);
   assert.match(componentSource, /<dt>언제 보내나<\/dt>/);
   assert.match(componentSource, /<dt>최근 결과<\/dt>/);
+  assert.match(componentSource, /한국시간 최근 \$\{days\}일 · 프로그램 처리/);
+  assert.match(componentSource, /recentTotal === null \? `\$\{days\}일 확인 불가`/);
+  assert.match(componentSource, /item\.id !== 'console_disabled_recent'/);
   assert.match(componentSource, /<dt>발송 시간<\/dt>/);
   assert.match(componentSource, /<dt>보내는 방법<\/dt>/);
   assert.match(componentSource, /<dt>확인 시각<\/dt>/);

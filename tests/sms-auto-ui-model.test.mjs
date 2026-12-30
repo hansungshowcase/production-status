@@ -22,8 +22,8 @@ test('카드 글: 조건 한 줄·현황 한 줄·켜기 거절 이유·확인 �
   assert.equal(section.items[0].imageCount, 2);
   assert.equal(section.items[1].imageCount, 1);
   assert.equal(autoConditionLine(section.items[1]), '');
-  assert.equal(autoStatusLine({ enabled: true, today_targets: 3, sent_7d: 12, sent_total: 40, uncertain_total: 0, last_sent_date: '2026-11-20' }), '켜짐 · 오늘 대상 3 · 최근 7일 12 · 누적 40 · 확인 필요 0 · 마지막 11/20');
-  assert.match(autoStatusLine({ enabled: false }), /^꺼짐 .*마지막 없음$/);
+  assert.equal(autoStatusLine({ enabled: true, today_targets: 0, sent_today: 3, sent_7d: 12, sent_total: 40, uncertain_total: 0, last_sent_date: '2026-11-20' }), '켜짐 · 오늘 남은 대상 0건 · 오늘 프로그램 처리 3건 · 7일 프로그램 처리 12건 · 누적 프로그램 처리 40건 · 확인 필요 0건 · 마지막 11/20');
+  assert.match(autoStatusLine({ enabled: false, today_targets: 2 }), /^꺼짐 · 오늘 대상 미리보기 2건 .*마지막 확인 못 함$/);
   assert.match(toggleRejectText('no_ad_prefix'), /\(광고\)/);
   assert.match(toggleRejectText('no_optout_080'), /080/);
   assert.equal(autoConfirmLine({ targets: 3, parts: 2, cost: 1500 }), '오늘 대상 3명 · 1명당 2통 · 예상 비용 1,500원');

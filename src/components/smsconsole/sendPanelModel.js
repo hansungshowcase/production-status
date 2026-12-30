@@ -41,6 +41,19 @@ export function lockedLine(options) {
   return '';
 }
 
+// 제공사 접수 응답은 최종 수신 성공과 다르며, 예약·재시도도 아직 결과가 확정되지 않을 수 있다.
+export function manualSendResultText(result) {
+  if (!result) return '';
+  if (result.uncertain || result.status === 'uncertain' || result.status === 'sending') {
+    return result.message || '발송 결과를 확인하지 못했습니다. 발송 내역을 확인해 주세요.';
+  }
+  if (result.status === 'rejected') return result.message || '발송 요청이 거절되었습니다.';
+  const accepted = Number(result.success) || 0;
+  const failed = Number(result.fail) || 0;
+  const label = result.scheduled_at ? '예약 접수' : '발송 접수';
+  return `${label} ${accepted}건 · 접수 실패 ${failed}건${result.message ? ` · ${result.message}` : ''}`;
+}
+
 export function makeIdempotencyKey() {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
   return `k${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;

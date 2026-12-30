@@ -91,8 +91,11 @@ export function staffDirectory() {
 // GET resource=send — 화면이 열릴 때 1번. 번호 전체는 주지 않고 끝 4자리만 준다.
 export function sendOptions(env = process.env, staff = staffDirectory(), writeEnabled = true) {
   const settings = sendSettings(env, writeEnabled);
+  const vendor = getSendProvider();
+  const unit_prices = Object.fromEntries(['SMS', 'LMS', 'MMS'].map(type => [type, vendor?.estimate({ type, count: 1 }, env)?.unit ?? null]));
+  unit_prices.ATA = vendor?.estimateKakao?.({ count: 1 }, env)?.unit ?? null;
   return {
-    enabled: settings.enabled, max: settings.max,
+    enabled: settings.enabled, max: settings.max, daily: settings.daily, unit_prices,
     staff: staff.map(item => ({ id: item.id, name: item.name, tail: item.phone.slice(-4) })),
   };
 }

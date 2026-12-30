@@ -404,10 +404,16 @@ function kstDateString(now) {
   return new Date(new Date(now).getTime() + 9 * 3600000).toISOString().slice(0, 10);
 }
 
+function recentKstDates(now) {
+  return {
+    today: kstDateString(now),
+    weekStart: kstDateString(new Date(new Date(now).getTime() - (NOTIFICATION_OVERVIEW_DAYS - 1) * 86400000)),
+  };
+}
+
 export async function loadConsoleAutoItems(db, now, checkedAt) {
   try {
-    const today = kstDateString(now);
-    const weekStart = kstDateString(new Date(new Date(now).getTime() - 6 * 86400000));
+    const { today, weekStart } = recentKstDates(now);
     const templates = (await db.execute({
       sql: `SELECT id, name, body, auto_kind, auto_days, auto_ata_template, auto_audience, auto_offset, auto_daily,
                    auto_weekdays, auto_unless_mode, auto_unless_step, auto_step, auto_send_time, auto_lead_source,
@@ -421,19 +427,19 @@ export async function loadConsoleAutoItems(db, now, checkedAt) {
       args: [],
     })).rows || [];
     if (!templates.length) return [];
-    const counts = new Map();
+    let counts = null;
     try {
       const rows = (await db.execute({
         sql: `SELECT template_id, COUNT(*) AS d7, SUM(CASE WHEN kst_date = ? THEN 1 ELSE 0 END) AS today
                 FROM (
-                  SELECT template_id, kst_date FROM sms_auto_sends WHERE status = 'sent' AND kst_date >= ? AND COALESCE(reason, '') <> 'make_migrated'
+                  SELECT template_id, kst_date FROM sms_auto_sends WHERE status = 'sent' AND kst_date >= ? AND kst_date <= ? AND COALESCE(reason, '') <> 'make_migrated'
                   UNION ALL
-                  SELECT template_id, kst_date FROM sms_event_sends WHERE status = 'sent' AND kst_date >= ? AND COALESCE(reason, '') <> 'make_migrated'
+                  SELECT template_id, kst_date FROM sms_event_sends WHERE status = 'sent' AND kst_date >= ? AND kst_date <= ? AND COALESCE(reason, '') <> 'make_migrated'
                 ) sent
                GROUP BY template_id`,
-        args: [today, weekStart, weekStart],
+        args: [today, weekStart, today, weekStart, today],
       })).rows || [];
-      for (const row of rows) counts.set(Number(row.template_id), { d7: Number(row.d7) || 0, today: Number(row.today) || 0 });
+      counts = new Map(rows.map(row => [Number(row.template_id), { d7: Number(row.d7) || 0, today: Number(row.today) || 0 }]));
     } catch { /* 발송 수를 못 읽어도 문구 목록은 보여 준다 */ }
     const nowMs = new Date(now).getTime();
     return templates.map((row) => {
@@ -459,7 +465,8 @@ export async function loadConsoleAutoItems(db, now, checkedAt) {
         autoSendTime: String(row.auto_send_time || ''),
         autoCopyTo: String(row.auto_copy_to || ''),
       };
-      const sent = counts.get(Number(row.id)) || { d7: 0, today: 0 };
+      const sent = counts ? counts.get(Number(row.id)) || { d7: 0, today: 0 } : null;
+      const todaySummary = sent ? `오늘 ${sent.today}건 처리` : '오늘 처리 건수 확인 불가';
       const channel = consoleChannel(row);
       const timeText = sendTimeLabel(entry.autoSendTime);
       const skipReason = String(row.auto_skip_reason || '').trim();
@@ -492,17 +499,17 @@ export async function loadConsoleAutoItems(db, now, checkedAt) {
         console_template_id: Number(row.id),
         trigger: autoConditionLine(entry) || '콘솔에서 정한 조건',
         target: autoTargetText(entry) || '고객',
-        timing: `${timeText ? `${timeText} · ` : ''}콘솔 자동 발송 · 오늘 ${sent.today}건 발송${statusNote}`,
+        timing: `${timeText ? `${timeText} · ` : ''}콘솔 자동 발송 · ${todaySummary} (프로그램 기록)${statusNote}`,
         policy: policy('active'),
         configuration: config,
         checked_at: checkedAt,
         example_message: String(row.body || '').trim() ? { subject: '', text: String(row.body).trim(), label: '콘솔 등록 문구', source: 'console' } : null,
         recent: {
-          state: sent.d7 ? 'available' : 'empty',
-          counts: { ...emptyCounts(), total: sent.d7, accepted: sent.d7 },
+          state: sent ? (sent.d7 ? 'available' : 'empty') : 'unavailable',
+          counts: sent ? { ...emptyCounts(), total: sent.d7, accepted: sent.d7 } : emptyCounts(),
           latest: null,
         },
-        sent_today: sent.today,
+        sent_today: sent?.today ?? null,
       };
     });
   } catch {
@@ -514,19 +521,19 @@ export async function loadConsoleAutoItems(db, now, checkedAt) {
 // 꺼진 문구는 loadConsoleAutoItems 목록에서 빠지므로 따로 조회한다. 조회가 실패하면 경고만 빠지고 기존 목록은 그대로 나온다.
 export async function loadConsoleDisabledRecent(db, now, checkedAt) {
   try {
-    const weekStart = kstDateString(new Date(new Date(now).getTime() - 6 * 86400000));
+    const { today, weekStart } = recentKstDates(now);
     const rows = ((await db.execute({
       sql: `SELECT t.id, t.name, t.auto_enabled
               FROM sms_text_templates t
              WHERE t.auto_enabled = false AND COALESCE(t.auto_kind, '') <> ''
                AND COALESCE(t.auto_audience, 'customer') NOT IN ('staff', 'sales')
                AND t.id IN (
-                 SELECT template_id FROM sms_auto_sends WHERE status = 'sent' AND kst_date >= ? AND COALESCE(reason, '') <> 'make_migrated'
+                 SELECT template_id FROM sms_auto_sends WHERE status = 'sent' AND kst_date >= ? AND kst_date <= ? AND COALESCE(reason, '') <> 'make_migrated'
                  UNION
-                 SELECT template_id FROM sms_event_sends WHERE status = 'sent' AND kst_date >= ? AND COALESCE(reason, '') <> 'make_migrated'
+                 SELECT template_id FROM sms_event_sends WHERE status = 'sent' AND kst_date >= ? AND kst_date <= ? AND COALESCE(reason, '') <> 'make_migrated'
                )
              ORDER BY t.id ASC`,
-      args: [weekStart, weekStart],
+      args: [weekStart, today, weekStart, today],
     })).rows || []).filter(row => row.auto_enabled === false); // 꺼진 문구만(조회 결과를 한 번 더 확인)
     if (!rows.length) return [];
     const names = rows.map(row => String(row.name || `콘솔 문구 ${row.id}`));
@@ -552,7 +559,8 @@ export async function loadConsoleDisabledRecent(db, now, checkedAt) {
 export async function loadNotificationOverview(db, env = process.env, now = new Date()) {
   const checkedAt = new Date(now).toISOString();
   const baseGroups = buildNotificationCatalog(env, now);
-  const periodStart = new Date(new Date(now).getTime() - NOTIFICATION_OVERVIEW_DAYS * 86400000).toISOString();
+  const { weekStart } = recentKstDates(now);
+  const periodStart = new Date(`${weekStart}T00:00:00+09:00`).toISOString();
   const knownMilestones = [...new Set(baseGroups.flatMap(group => group.items.flatMap(item => (
     item.milestones || [item.milestone]
   ))))];
@@ -564,14 +572,14 @@ export async function loadNotificationOverview(db, env = process.env, now = new 
     db.execute({
       sql: `SELECT milestone, channel, created_at, status, delivery_status_code, message_subject, message_text
               FROM notification_log
-             WHERE created_at >= ?
+             WHERE created_at >= ? AND created_at <= ?
                AND (
                  milestone IN (${recentPlaceholders})
                  OR milestone LIKE 'rescheduled:%'
                  OR LEFT(milestone, 9) = 'internal_'
                )
              ORDER BY created_at DESC, id DESC`,
-      args: [periodStart, ...recentExactMilestones],
+      args: [periodStart, checkedAt, ...recentExactMilestones],
     }),
     db.execute({
       sql: `SELECT milestone, channel, created_at, status, delivery_status_code, message_subject, message_text

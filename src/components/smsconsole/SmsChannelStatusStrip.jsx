@@ -6,11 +6,7 @@ import { balanceState, summarizeChannelLog } from './dashboardModel.js';
 import './SmsChannelStatusStrip.css';
 
 const REFRESH_MS = 120000;
-const pad = (n) => String(n).padStart(2, '0');
-const nowLabel = () => {
-  const d = new Date();
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-};
+const nowLabel = () => new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Seoul' });
 const isVisible = () => typeof document === 'undefined' || document.visibilityState === 'visible';
 
 function healthBandText(health) {
@@ -33,9 +29,12 @@ export default function SmsChannelStatusStrip({
   channel = 'sms',
   active = true,
   autoStats = null,
+  autoStatusError = '',
   issues = [],
   onOpenLog,
   onAttentionClick,
+  onLogChange,
+  onRefresh,
 }) {
   const isKakao = channel === 'kakao';
   const chKey = isKakao ? 'kakao' : 'sms';
@@ -47,17 +46,20 @@ export default function SmsChannelStatusStrip({
   const busyRef = useRef(false);
   const aliveRef = useRef(true);
   const loadedOnceRef = useRef(false);
+  const callbacksRef = useRef({ onLogChange, onRefresh });
+  useEffect(() => { callbacksRef.current = { onLogChange, onRefresh }; }, [onLogChange, onRefresh]);
 
   useEffect(() => {
     aliveRef.current = true;
     return () => { aliveRef.current = false; };
   }, []);
 
-  const load = useCallback(async (force = false) => {
+  const load = useCallback(async (force = false, refresh = false) => {
     if (busyRef.current) return;
     if (force) clearSmsConsoleClientCache();
     busyRef.current = true;
     setLoading(true);
+    if (refresh) callbacksRef.current.onRefresh?.();
     const [logRes, ovRes] = await Promise.allSettled([
       fetchSolapiMessages({ channel: chKey, view: 'groups', page_size: 20 }),
       fetchSmsConsole('overview', isKakao ? {} : { lite: 1 }, { bypassCache: force }),
@@ -66,11 +68,12 @@ export default function SmsChannelStatusStrip({
     if (!aliveRef.current) return;
     setLog((prev) => (logRes.status === 'fulfilled'
       ? { data: logRes.value, error: '' }
-      : prev?.data ? prev : { data: null, error: logRes.reason?.message || '발송 현황을 불러오지 못했습니다.' }));
+      : { data: prev.data, error: logRes.reason?.message || '발송 현황을 불러오지 못했습니다.' }));
     setOverview((prev) => (ovRes.status === 'fulfilled'
       ? { data: ovRes.value, error: '' }
-      : prev?.data ? prev : { data: null, error: ovRes.reason?.message || '잔액 정보를 불러오지 못했습니다.' }));
-    setCheckedAt(nowLabel());
+      : { data: prev.data, error: ovRes.reason?.message || '잔액 정보를 불러오지 못했습니다.' }));
+    if (ovRes.status === 'fulfilled') setCheckedAt(nowLabel());
+    callbacksRef.current.onLogChange?.(logRes.status === 'fulfilled' ? logRes.value : null);
     setLoading(false);
   }, [chKey]);
 
@@ -82,15 +85,11 @@ export default function SmsChannelStatusStrip({
   }, []);
 
   useEffect(() => {
-    if (active && !loadedOnceRef.current) {
-      loadedOnceRef.current = true;
-      load();
-    }
-  }, [active, load]);
-
-  useEffect(() => {
     if (!active || !visible) return undefined;
-    const timer = setInterval(() => { load(); }, REFRESH_MS);
+    const refresh = loadedOnceRef.current;
+    loadedOnceRef.current = true;
+    load(false, refresh);
+    const timer = setInterval(() => { load(false, true); }, REFRESH_MS);
     return () => clearInterval(timer);
   }, [active, visible, load]);
 
@@ -98,15 +97,16 @@ export default function SmsChannelStatusStrip({
   const configured = overview.data ? overview.data.configured !== false : true;
   const logConfigured = log.data ? log.data.configured !== false : true;
   const balance = balanceState(overview.data?.balance);
-  const band = healthBandText(overview.data?.solapi_health);
-  const firstLoading = !checkedAt && loading;
+  const band = overview.error ? '' : healthBandText(overview.data?.solapi_health);
+  const logIncomplete = Boolean(log.data?.partial || log.data?.stale || (log.data?.groups_partial && summary.pending));
+  const otherCount = Math.max(0, summary.total - summary.customerTotal - summary.staffTotal);
   const onCount = Number(autoStats?.on) || 0;
   const totalCount = Number(autoStats?.total) || 0;
   const ataOn = Number(autoStats?.ataOn) || 0;
   const bmsOn = Number(autoStats?.bmsOn) || 0;
   const actionableIssues = [
-    ...(summary.failed > 0 && onOpenLog
-      ? [{ key: 'today-failed', tone: 'danger', label: '오늘 발송 실패', count: summary.failed, onClick: () => onOpenLog({ aud: 'all', ch: chKey }) }]
+    ...(!log.error && summary.failed > 0 && onOpenLog
+      ? [{ key: 'today-failed', tone: 'danger', label: '오늘 발송 실패', count: summary.failed, onClick: () => onOpenLog({ aud: 'all', ch: chKey, status: 'failed' }) }]
       : []),
     ...(Array.isArray(issues) ? issues.filter((item) => item && Number(item.count) > 0) : []),
   ];
@@ -121,10 +121,10 @@ export default function SmsChannelStatusStrip({
             <span className="scss-label">지금 확인할 이슈</span>
             {autoStats ? (
               <span className="scss-sub-pill">
-                켜짐 {onCount}개 / 전체 {totalCount}개{isKakao ? ` (알림톡 ${ataOn} · 브랜드 ${bmsOn})` : ''}
+                켜짐·최근 발송 {onCount}개 / 전체 {totalCount}개{isKakao ? ` (알림톡 ${ataOn} · 브랜드 ${bmsOn})` : ''}
               </span>
             ) : (
-              <span className="scss-sub-inline">점검 중…</span>
+              <span className="scss-sub-inline">{autoStatusError ? '확인 못 함' : '점검 중…'}</span>
             )}
           </div>
           {actionableIssues.length > 0 ? (
@@ -145,10 +145,10 @@ export default function SmsChannelStatusStrip({
                 </button>
               ))}
             </div>
-          ) : autoStats ? (
-            <div className="scss-issue-ok">이상 없음 · 자동 발송 {onCount}개 정상 작동 중</div>
+          ) : !loading && autoStats && log.data && logConfigured && !log.error && !logIncomplete && overview.data && configured && !overview.error && !band ? (
+            <div className="scss-issue-ok">확인된 발송 이슈 없음</div>
           ) : (
-            <p className="scss-muted">이슈 확인 중…</p>
+            <p className="scss-muted">{autoStatusError || log.error || overview.error || logIncomplete || !logConfigured ? '일부 상태를 확인하지 못했습니다.' : '이슈 확인 중…'}</p>
           )}
         </div>
 
@@ -168,7 +168,7 @@ export default function SmsChannelStatusStrip({
               <p className="scss-err">{log.error}</p>
             ) : !logConfigured ? (
               <p className="scss-muted">쏠라피 연결 전</p>
-            ) : firstLoading && !log.data ? (
+            ) : !log.data ? (
               <p className="scss-muted">불러오는 중…</p>
             ) : (
               <>
@@ -176,11 +176,12 @@ export default function SmsChannelStatusStrip({
                   <strong className="scss-val">{summary.total.toLocaleString('ko-KR')}건</strong>
                   <span className="scss-stats">
                     <span className="scss-ok">성공 {summary.success}</span>
-                    {summary.pending > 0 ? <span className="scss-info">발송중 {summary.pending}</span> : null}
+                    {summary.pending > 0 ? <span className="scss-info">대기·진행 {summary.pending}</span> : null}
                     <span className={summary.hasFailed ? 'scss-danger' : 'scss-muted-inline'}>실패 {summary.failed}</span>
                   </span>
                 </div>
-                <p className="scss-sub">고객 {summary.customerTotal}건 · 직원 {summary.staffTotal}건</p>
+                <p className="scss-sub">고객 {summary.customerTotal}건 · 직원 {summary.staffTotal}건{otherCount > 0 ? ` · 기타 ${otherCount}건` : ''}</p>
+                {logIncomplete ? <p className="scss-warn-text" role="status">{log.data.stale ? '이전 조회 결과' : '일부 조회 결과'}</p> : null}
               </>
             )}
           </button>
@@ -189,7 +190,7 @@ export default function SmsChannelStatusStrip({
         <div className="scss-cell scss-cell--balance">
           <div className="scss-label-row">
             <span className="scss-label">쏠라피 잔액</span>
-            <button type="button" className="scss-refresh" onClick={() => load(true)} disabled={loading}>
+            <button type="button" className="scss-refresh" onClick={() => load(true, true)} disabled={loading}>
               {loading ? '확인 중' : '새로고침'}
             </button>
           </div>
@@ -200,7 +201,7 @@ export default function SmsChannelStatusStrip({
           ) : (
             <>
               <div className="scss-val-row">
-                <strong className="scss-val">{balance.known ? balance.text : (firstLoading ? '확인 중…' : balance.text)}</strong>
+                <strong className="scss-val">{balance.known ? balance.text : (!overview.data ? '확인 중…' : balance.text)}</strong>
                 {checkedAt ? <span className="scss-checked">확인 {checkedAt}</span> : null}
               </div>
               {balance.low ? <p className="scss-warn-text" role="alert">{balance.warning}</p> : <p className="scss-sub">한성쇼케이스 계정 기준</p>}

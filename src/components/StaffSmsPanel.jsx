@@ -41,7 +41,7 @@ function problemOf(item) {
   return null;
 }
 
-export default function StaffSmsPanel({ active = true }) {
+export default function StaffSmsPanel({ active = true, onOpenLog }) {
   const today = getKstToday();
   const [date, setDate] = useState(today);
   const [selected, setSelected] = useState('');
@@ -129,7 +129,7 @@ export default function StaffSmsPanel({ active = true }) {
   return (
     <div className="staff-sms" data-staff-sms>
       <div className="staff-sms__head">
-        <h2 id="sms-history-title">직원 발송 내역</h2>
+        <h2 id="sms-history-title">직원 생산·분체 알림 이력</h2>
         <div className="staff-sms__date">
           <button
             type="button"
@@ -158,6 +158,7 @@ export default function StaffSmsPanel({ active = true }) {
             오늘
           </button>
         </div>
+        {onOpenLog && <button type="button" className="staff-sms__open-log" onClick={() => onOpenLog(date)}>직원 쏠라피 전체 내역</button>}
       </div>
 
       <div className="staff-sms__people" role="group" aria-label="받는 사람">

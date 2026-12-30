@@ -300,7 +300,9 @@ test('같은 날짜 두 번째 호출은 쏠라피 fetch 0회, DB 는 호출마�
   const fetchImpl = fakeFetch(messages, { groups: [] });
   const db = fakeDb();
   for (let i = 0; i < 2; i += 1) {
-    await handleSolapiMessages({ method: 'GET', query: { date: '2026-11-11' } }, res(), { db, fetchImpl, rateLimitCheck: () => true, nowMs: NOW });
+    const response = res();
+    await handleSolapiMessages({ method: 'GET', query: { date: '2026-11-11' } }, response, { db, fetchImpl, rateLimitCheck: () => true, nowMs: NOW + 1000 * i });
+    assert.equal(response.body.checked_at, new Date(NOW).toISOString());
   }
   assert.equal(fetchImpl.calls.length, 1);
   assert.equal(fetchImpl.groupCalls.length, 1);
@@ -424,6 +426,91 @@ test('알림톡 실패 + 대체 문자 성공: "문자대체 발송"·실패 이
   assert.equal(response.body.counts.all.replaced, 1);
   assert.equal(response.body.counts.all.total, 2);
   assert.equal(response.body.counts.all.success, 2);
+});
+
+test('KST 하루 템플릿 성공 12건(고객 11·직원 1)은 조회 탭·채널·페이지와 무관하다', async () => {
+  const templateId = 'KA01TP241203032306319qTEW1CUj8Hl';
+  const opts = { type: 'ATA', kakaoOptions: { templateId }, dateCreated: '2026-11-10T15:00:00.000Z' };
+  const messages = Array.from({ length: 11 }, () => msg(opts));
+  const staffMessage = msg({ ...opts, to: INTERNAL_ALERT_CONTACTS.laser.phone, dateCreated: '2026-11-11T14:59:59.999Z' });
+  messages.push(staffMessage, messages[0],
+    msg({ ...opts, dateCreated: '2026-11-10T14:59:59.999Z' }),
+    msg({ ...opts, dateCreated: '2026-11-11T15:00:00.000Z' }),
+    msg({ ...opts, kakaoOptions: { templateId: '__proto__' } }),
+    msg({ ...opts, kakaoOptions: { templateId: 'constructor' } }),
+    msg({ ...opts, kakaoOptions: { templateId: 'invalid id' } }));
+  const expected = {
+    total: 12, success: 12, pending: 0, failed: 0, replaced: 0,
+    customer_success: 11, staff_success: 1, other_success: 0, replaced_success: 0,
+    last_success_at: staffMessage.dateCreated,
+  };
+  const { response: groups } = await call({ channel: 'sms' }, { messages });
+  assert.equal(groups.body.groups.length, 0);
+  assert.deepEqual(groups.body.template_counts, { [templateId]: expected });
+  const { response: filtered } = await call({ view: 'messages', audience: 'staff', channel: 'kakao', template_id: templateId, page: '2' }, { messages });
+  assert.deepEqual(filtered.body.template_counts, { [templateId]: expected });
+  assert.equal(filtered.body.items.length, 1);
+  assert.equal(filtered.body.filtered_counts.success, 1);
+  assert.equal(filtered.body.pagination.total_items, 1);
+  assert.equal(filtered.body.pagination.page, 1);
+});
+
+test('정확한 템플릿 집계는 대체 성공·대기·그룹 실패를 구분하고 원본 ID로 검색할 수 있다', async () => {
+  const templateId = 'KA01TP-example';
+  const options = { templateId, disableSms: false };
+  const ata = msg({ type: 'ATA', statusCode: '3120', groupId: 'GFALLBACK20', kakaoOptions: options });
+  const lms = msg({ groupId: ata.groupId, type: 'LMS', replacement: true, dateCreated: '2026-11-11T02:00:05.000Z' });
+  const pending = msg({ type: 'ATA', statusCode: '3000', kakaoOptions: options });
+  const failed = msg({ type: 'ATA', statusCode: '3000', groupId: 'GFAILED00001', kakaoOptions: options });
+  const direct = msg({ type: 'ATA', kakaoOptions: options, dateCreated: '2026-11-11T02:30:00.000Z' });
+  const messages = [ata, lms, pending, failed, direct];
+  const groups = [SLIM(failed.groupId, { status: 'FAILED', count: { total: 1, registeredFailed: 1, sentTotal: 0 } })];
+  const { response } = await call({ view: 'messages', template_id: templateId, status: 'success' }, { messages, fetchOpts: { groups } });
+  assert.deepEqual(response.body.template_counts[templateId], {
+    total: 4, success: 2, pending: 1, failed: 1, replaced: 1,
+    customer_success: 2, staff_success: 0, other_success: 0, replaced_success: 1,
+    last_success_at: direct.dateCreated,
+  });
+  assert.deepEqual(response.body.filtered_counts, { total: 2, success: 2, pending: 0, failed: 0, replaced: 1 });
+  assert.equal(response.body.counts.all.total, 4);
+  assert.equal(response.body.types.find(t => t.type === 'ATA').count, 4);
+  assert.equal(response.body.types.find(t => t.type === 'LMS').count, 1);
+  const { response: original } = await call({ view: 'messages', message_id: ata.messageId }, { messages, fetchOpts: { groups } });
+  assert.equal(original.body.items[0].message_id, lms.messageId);
+  assert.equal(original.body.items[0].original_message_id, ata.messageId);
+  const { response: sms } = await call({ view: 'messages', channel: 'sms', template_id: templateId }, { messages, fetchOpts: { groups } });
+  assert.deepEqual(sms.body.template_counts, response.body.template_counts);
+  assert.equal(sms.body.filtered_counts.success, 1);
+  assert.equal(sms.body.items[0].type_label, 'ATA → LMS');
+});
+
+test('요청 조회가 일부 빠져도 건별 내역 그룹을 표시하고 혼합 그룹의 실제 구분만 센다', async () => {
+  const groupId = 'GPROVIDER001';
+  const inferredId = 'GINFERRED001';
+  const customer = msg({ type: 'ATA', groupId });
+  const staff = msg({ type: 'SMS', groupId, to: INTERNAL_ALERT_CONTACTS.laser.phone });
+  const other = msg({ type: 'SMS', groupId, to: OTHER_PHONE });
+  const inferredCustomer = msg({ type: 'ATA', groupId: inferredId });
+  const inferredOther = msg({ type: 'SMS', groupId: inferredId, to: OTHER_PHONE });
+  const messages = [customer, staff, other, inferredCustomer, inferredOther];
+  const rows = [other, inferredOther].map(item => ({ provider_msgid: item.messageId, milestone: 'chonbe_alert' }));
+  const groups = [SLIM(groupId)];
+  const options = { messages, rows, fetchOpts: { groups } };
+  const { response } = await call({}, options);
+  assert.equal(response.body.groups_partial, true);
+  assert.deepEqual(response.body.group_counts, { all: 2, customer: 2, staff: 1, other: 2 });
+  const inferred = response.body.groups.find(group => group.group_id === inferredId);
+  assert.ok(inferred.inferred);
+  assert.equal(inferred.audience, 'mixed');
+  assert.equal(inferred.sent_total, null);
+  assert.deepEqual(new Set(inferred.audiences), new Set(['customer', 'other']));
+  const { response: staffKakao } = await call({ audience: 'staff', channel: 'kakao' }, options);
+  assert.equal(staffKakao.body.pagination.total_items, 0);
+  assert.deepEqual(staffKakao.body.group_counts, { all: 2, customer: 2, staff: 0, other: 0 });
+  const { response: otherSms } = await call({ audience: 'other', channel: 'sms' }, options);
+  assert.equal(otherSms.body.pagination.total_items, 2);
+  const { response: detail } = await call({ view: 'messages', group_id: inferredId }, options);
+  assert.equal(detail.body.group_map[inferredId].inferred, true);
 });
 
 test('sender_label: DB 맞음은 제작현황, 외부 표 템플릿은 그 이름, 아무것도 없으면 기존 이름', async () => {

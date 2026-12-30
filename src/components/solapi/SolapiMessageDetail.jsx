@@ -189,7 +189,7 @@ export default function SolapiMessageDetail({ item, group, checkedAt, onClose })
                   <Field label="최근업데이트">{fmtFull(item.updated_at || item.processed_at)}</Field>
                   <Field label="이동사리포트수신">{fmtFull(item.reported_at)}</Field>
                   <Field label="단말기문자도착">{fmtFull(item.received_at)}</Field>
-                  <Field label="문자대체발송">{item.disable_sms === true ? '불가' : '허용'}</Field>
+                  <Field label="문자대체발송">{item.disable_sms === true ? '불가' : item.disable_sms === false ? '허용' : '-'}</Field>
                   <Field label="대체발송된 메시지 여부">{item.replacement ? '예' : '아니오'}</Field>
                   <Field label="구분"><span className={`smd-aud smd-aud-${item.audience || 'other'}`}>{audience}</span></Field>
                   <Field label="종류">{item.category}</Field>
@@ -204,6 +204,8 @@ export default function SolapiMessageDetail({ item, group, checkedAt, onClose })
               <div className="smd-ids">
                 <CopyId label="메시지아이디" value={item.message_id} />
                 <CopyId label="그룹아이디" value={item.group_id} />
+                {item.original_message_id ? <CopyId label="원본 메시지아이디" value={item.original_message_id} /> : null}
+                {item.template_id ? <CopyId label="알림톡 템플릿 ID" value={item.template_id} /> : null}
               </div>
             </>
           ) : null}
@@ -221,7 +223,7 @@ export default function SolapiMessageDetail({ item, group, checkedAt, onClose })
             group ? (
               <dl className="smd-grid smd-grid-group">
                 <Field label="그룹 ID" wide>{group.group_id}</Field>
-                <Field label="상태">{group.status_label}</Field>
+                <Field label="상태">{group.inferred ? '요청 정보 없음(메시지 기준)' : group.status_label}</Field>
                 <Field label="발송 출처">{group.source || '-'}</Field>
                 {counts.map(([label, value]) => <Field key={label} label={label}>{value ?? '-'}</Field>)}
                 <Field label="생성 시각">{fmtFull(group.created_at)}</Field>

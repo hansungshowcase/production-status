@@ -26,7 +26,7 @@ function buildMatrix(items) {
     const cell = line[kindOfType(item.type)];
     cell.total += 1;
     if (cell[item.status] !== undefined) cell[item.status] += 1;
-    if (item.replaced_from) cell.replaced += 1;
+    if (item.replacement) cell.replaced += 1;
   }
   return matrix;
 }
@@ -41,6 +41,34 @@ function buildHourly(items) {
     if (item.status === 'failed') slot.failed += 1;
   }
   return hourly;
+}
+
+// 같은 한국시간 날짜의 전체 건별 내역에서 실제 템플릿 ID 별 합계를 구한다.
+// 대체 문자는 원래 템플릿에 연결된 최종 결과 한 건으로 집계한다.
+function countTemplates(items) {
+  const byId = new Map();
+  for (const item of items) {
+    const id = item.template_id;
+    if (!id || !/^[\w-]{1,64}$/.test(id) || Object.hasOwn(Object.prototype, id)) continue;
+    if (!byId.has(id)) {
+      byId.set(id, {
+        ...emptyCounts(), customer_success: 0, staff_success: 0, other_success: 0,
+        replaced_success: 0, last_success_at: null,
+      });
+    }
+    const counts = byId.get(id);
+    counts.total += 1;
+    counts[item.status] += 1;
+    if (item.replacement) counts.replaced += 1;
+    if (item.status === 'success') {
+      counts[`${item.audience}_success`] += 1;
+      if (item.replacement) counts.replaced_success += 1;
+      if (!counts.last_success_at || Date.parse(item.created_at) > Date.parse(counts.last_success_at)) {
+        counts.last_success_at = item.created_at;
+      }
+    }
+  }
+  return Object.fromEntries(byId);
 }
 
 const queryValue = value => (Array.isArray(value) ? value[0] : value);
@@ -64,9 +92,6 @@ function optionalCount(q, name) {
   const n = Number(raw);
   return n <= 100000 ? { value: n } : null;
 }
-
-const groupMatchesAudience = (group, audience) => audience === 'all' || group.audience === audience
-  || (group.audience === 'mixed' && (audience === 'customer' || audience === 'staff'));
 
 export async function handleSolapiMessages(req, res, { db, fetchImpl, rateLimitCheck: limiter, nowMs } = {}) {
   res.setHeader('Cache-Control', 'no-store');
@@ -126,6 +151,7 @@ export async function handleSolapiMessages(req, res, { db, fetchImpl, rateLimitC
     return res.json({
       ...base, configured: false, channel, matrix: buildMatrix([]), hourly: buildHourly([]),
       counts: { all: emptyCounts(), customer: emptyCounts(), staff: emptyCounts(), other: emptyCounts() },
+      template_counts: {}, filtered_counts: view === 'messages' ? emptyCounts() : null,
       group_counts: { all: 0, customer: 0, staff: 0, other: 0 },
       types: [], senders: [], pagination: { page: 1, page_size: pageSize, total_items: 0, total_pages: 0 },
       items: [], groups: [], group_map: {},
@@ -187,23 +213,35 @@ export async function handleSolapiMessages(req, res, { db, fetchImpl, rateLimitC
   const byAudience = audience === 'all' ? all : all.filter(item => item.audience === audience);
   const types = countTypes(byAudience);
   const senders = countSenders(byAudience);
-  let allGroups = slimGroups ? buildGroupRows(slimGroups, everything) : buildGroups(everything);
+  const providerGroups = slimGroups ? buildGroupRows(slimGroups, everything) : [];
+  const providerIds = new Set(providerGroups.map(group => group.group_id));
+  const inferredGroups = buildGroups(everything.filter(item => !providerIds.has(item.group_id)));
+  let allGroups = [...providerGroups, ...inferredGroups]
+    .sort((a, b) => Date.parse(b.created_at || '') - Date.parse(a.created_at || ''));
+  const scopedAudiences = new Map();
   if (channel !== 'all') {
-    const scopedIds = new Set(all.map(item => item.group_id).filter(Boolean));
-    allGroups = allGroups.filter(group => scopedIds.has(group.group_id));
+    for (const item of all) {
+      if (!item.group_id) continue;
+      if (!scopedAudiences.has(item.group_id)) scopedAudiences.set(item.group_id, new Set());
+      scopedAudiences.get(item.group_id).add(item.audience);
+    }
+    allGroups = allGroups.filter(group => scopedAudiences.has(group.group_id));
   }
+  const matchesAudience = (group, wanted) => wanted === 'all' || (channel === 'all'
+    ? group.audiences.includes(wanted) : scopedAudiences.get(group.group_id)?.has(wanted));
   const group_counts = { all: allGroups.length, customer: 0, staff: 0, other: 0 };
   for (const group of allGroups) {
-    if (group.audience === 'customer' || group.audience === 'mixed') group_counts.customer += 1;
-    if (group.audience === 'staff' || group.audience === 'mixed') group_counts.staff += 1;
-    if (group.audience === 'other') group_counts.other += 1;
+    for (const wanted of ['customer', 'staff', 'other']) {
+      if (matchesAudience(group, wanted)) group_counts[wanted] += 1;
+    }
   }
 
   let pageRows;
   let pagination;
+  let filteredCounts = null;
   let groupMap = {};
   if (view === 'groups') {
-    const filteredGroups = allGroups.filter(group => groupMatchesAudience(group, audience)
+    const filteredGroups = allGroups.filter(group => matchesAudience(group, audience)
       && (groupStatus === 'all' || String(group.status || '').toUpperCase() === groupStatus)
       && (!groupId.value || group.group_id === groupId.value)
       && group.total >= minTotal.value && group.sent_total >= minSent.value);
@@ -212,18 +250,21 @@ export async function handleSolapiMessages(req, res, { db, fetchImpl, rateLimitC
     const filtered = byAudience.filter(item => (status === 'all' || item.status === status) && typeMatches(item, type)
       && (!to4.value || item.to.endsWith(to4.value))
       && (!from.value || item.from === from.value)
-      && (!messageId.value || item.message_id === messageId.value)
+      && (!messageId.value || item.message_id === messageId.value || item.original_message_id === messageId.value)
       && (!groupId.value || item.group_id === groupId.value)
       && (!templateId.value || item.template_id === templateId.value));
+    filteredCounts = countItems(filtered).all;
     ({ rows: pageRows, pagination } = paginate(filtered, page, pageSize));
     const wanted = new Set(pageRows.map(item => item.group_id).filter(Boolean));
     for (const group of allGroups) if (group.group_id && wanted.has(group.group_id)) groupMap[group.group_id] = group;
   }
 
   return res.json({
-    ...base, partial: solapi.partial, groups_partial: !slimGroups || groupResult.partial === true,
+    ...base, checked_at: solapi.checked_at || base.checked_at,
+    partial: solapi.partial, groups_partial: !slimGroups || groupResult.partial === true || inferredGroups.length > 0,
     channel, matrix, hourly,
-    counts, group_counts, types, senders, pagination,
+    counts, template_counts: countTemplates(everything), filtered_counts: filteredCounts,
+    group_counts, types, senders, pagination,
     items: view === 'groups' ? [] : pageRows,
     groups: view === 'groups' ? pageRows : [],
     group_map: groupMap,

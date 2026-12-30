@@ -88,7 +88,7 @@ test('GET: overview·templates·categories·scope 정상, 실패는 502', async 
   assert.deepEqual(bad.body, { error: { message: '쏠라피에서 불러오지 못했습니다', status: 502 } });
 });
 
-test('GET usage: 7일 셈, 대체발송 제외, 2개씩, 실패는 partial, 10분 캐시, 수신번호·본문 없음', async () => {
+test('GET usage: 7일 셈, 대체발송 제외, 2개씩, 실패는 partial, 1분 캐시, 수신번호·본문 없음', async () => {
   reset();
   const seen = []; let inflight = 0, maxInflight = 0;
   const fetchSolapiDay = async date => {
@@ -96,9 +96,9 @@ test('GET usage: 7일 셈, 대체발송 제외, 2개씩, 실패는 partial, 10�
     await new Promise(r => setTimeout(r, 2)); inflight -= 1;
     if (date === '2026-11-08') throw new Error('boom');
     return { partial: false, messages: [
-      { to: '01011112222', text: '비밀', dateCreated: `${date}T01:00:00Z`, kakaoOptions: { templateId: 'KA01' } },
-      { to: '01011112222', text: '대체', replacement: true, dateCreated: `${date}T02:00:00Z`, kakaoOptions: { templateId: 'KA01' } },
-      { to: '0', dateCreated: `${date}T00:00:00Z`, kakaoOptions: { templateId: null } },
+      { messageId: 'original', groupId: 'g', to: '01011112222', text: '비밀', dateCreated: `${date}T01:00:00Z`, kakaoOptions: { templateId: 'KA01' } },
+      { messageId: 'retry', groupId: 'g', to: '01011112222', text: '대체', replacement: true, dateCreated: `${date}T02:00:00Z`, kakaoOptions: { templateId: 'KA01' } },
+      { messageId: 'n', to: '0', dateCreated: `${date}T00:00:00Z`, kakaoOptions: { templateId: null } },
     ] };
   };
   const d = deps({ fetchSolapiDay });
@@ -149,7 +149,7 @@ test('POST: 범위 밖 403, 없는 템플릿 404, 잘못된 ID 400', async () =>
 
 test('POST delete: 사용 중 409, 사용량 실패 409, confirmName 불일치 400, 성공', async () => {
   reset();
-  const used = async date => ({ partial: false, messages: date === '2026-11-11' ? [{ kakaoOptions: { templateId: 'KA01' }, dateCreated: `${date}T01:00:00Z` }, { kakaoOptions: { templateId: 'KA01' }, dateCreated: `${date}T02:00:00Z` }] : [] });
+  const used = async date => ({ partial: false, messages: date === '2026-11-11' ? [{ messageId: 'a', kakaoOptions: { templateId: 'KA01' }, dateCreated: `${date}T01:00:00Z` }, { messageId: 'b', kakaoOptions: { templateId: 'KA01' }, dateCreated: `${date}T02:00:00Z` }] : [] });
   let d = deps({ fetchSolapiDay: used });
   let res = await run(post({ action: 'delete', id: 'KA01', confirmName: '배송 안내' }), d);
   assert.equal(res.statusCode, 409);
@@ -321,14 +321,14 @@ test('GET usage: 하루 조회가 실패하면 1번 더 시도하고, 계속 실
   const fetchSolapiDay = async date => {
     tries[date] = (tries[date] || 0) + 1;
     if (broken && date === '2026-11-08') throw new Error('boom');
-    return { partial: false, messages: [{ to: '0', dateCreated: `${date}T01:00:00Z`, kakaoOptions: { templateId: 'KA01' } }] };
+    return { partial: false, messages: [{ messageId: 'n', to: '0', dateCreated: `${date}T01:00:00Z`, kakaoOptions: { templateId: 'KA01' } }] };
   };
   const d = deps({ fetchSolapiDay });
   const ok = await run(request('GET', { query: { resource: 'usage' } }), d);
   assert.equal(ok.body.partial, false);
   assert.equal(ok.body.by_template.KA01.count, 7);
   broken = true;
-  const later = deps({ fetchSolapiDay, nowMs: NOW + 11 * 60000 }); // 10분 캐시가 지난 뒤
+  const later = deps({ fetchSolapiDay, nowMs: NOW + 11 * 60000 }); // 1분 캐시가 지난 뒤
   const res = await run(request('GET', { query: { resource: 'usage' } }), later);
   assert.equal(res.body.stale, true);
   assert.equal(res.body.by_template.KA01.count, 7, '직전 성공 값');
@@ -391,4 +391,71 @@ test('GET overview&lite=1: 잔액만 읽고 카카오 템플릿 목록은 건너
   assert.equal(res.body.balance, 9679);
   assert.equal(res.body.template_counts, null);
   assert.equal(res.body.write.enabled, true);
+});
+
+test('usage_sent는 알림톡 원본·대체를 한 건으로 묶어 최종 성공/실패/대기와 최근 성공만 센다', async () => {
+  reset();
+  const id = 'KA01TP241203032306319qTEW1CUj8Hl';
+  const msg = (key, minute, code, extra = {}) => ({
+    messageId: key, groupId: key, to: '01000000000', type: 'ATA', statusCode: code,
+    dateCreated: `2026-11-11T01:${minute}:00Z`, kakaoOptions: { templateId: id }, ...extra,
+  });
+  const retry = (key, minute, code) => msg(key + '-r', minute, code, { groupId: key, type: 'LMS', replacement: true, kakaoOptions: {} });
+  const messages = [
+    msg('a', '01', '4000'), msg('a', '01', '4000'),
+    retry('b', '02', '4000'), msg('b', '02', '3040'),
+    msg('c', '03', '3040'), retry('c', '04', '2012'),
+    msg('d', '05', '2000'), msg('e', '06', '3000'),
+  ];
+  const d = deps({
+    fetchSolapiDay: async date => ({ messages: date === '2026-11-11' ? messages : [] }),
+    fetchSolapiGroupsDay: async () => ({ groups: [
+      { groupId: 'd', status: 'SENDING' }, { groupId: 'e', status: 'FAILED', count: { sentTotal: 0 } },
+    ] }),
+  });
+  const res = await run(request('GET', { query: { resource: 'usage_sent' } }), d);
+  assert.equal(res.body.partial, false);
+  assert.deepEqual(res.body.by_template[id], {
+    count: 5, success: 2, failed: 2, pending: 1, replaced: 2, replaced_success: 1,
+    last_at: '2026-11-11T01:06:00.000Z', last_success_at: '2026-11-11T01:02:00.000Z',
+  });
+  const g = res.body.groups.find(group => group.key === 'inquiry_received');
+  assert.deepEqual([g.count7, g.success7, g.fail7, g.pending7, g.replaced7, g.last_sent], [5, 2, 2, 1, 2, '2026-11-11T01:02:00.000Z']);
+  noForbiddenKeys(res.body);
+});
+
+test('usage는 한국 자정에 7일 범위를 다시 읽고 불완전한 그룹을 정상으로 확정하지 않는다', async () => {
+  reset();
+  const dates = [];
+  const query = request('GET', { query: { resource: 'usage' } });
+  const fetchSolapiDay = async date => {
+    dates.push(date);
+    return { messages: date === '2026-11-12' ? [
+      { messageId: 'p', groupId: 'g', type: 'ATA', statusCode: '3000', kakaoOptions: { templateId: 'KA01' } },
+      { messageId: 'f', type: 'LMS', replacement: true, statusCode: '4000', kakaoOptions: { templateId: 'KA02' } },
+    ] : [] };
+  };
+  const check = nowMs => run(query, deps({ fetchSolapiDay, nowMs, fetchSolapiGroupsDay: async () => ({ groups: [] }) }));
+  const midnight = Date.parse('2026-11-12T00:00:00+09:00');
+  assert.equal((await check(midnight - 1000)).body.partial, false);
+  const after = (await check(midnight)).body;
+  assert.equal(dates.length, 14);
+  assert.equal(dates[7], '2026-11-12');
+  assert.equal(after.partial, true);
+  assert.equal(after.by_template.KA02.replaced_success, 1);
+  assert.equal(after.by_template.KA01.pending, 1);
+});
+
+test('프로그램 템플릿은 삭제 보호와 실제 알림톡 활성 설정을 따로 알린다', async () => {
+  const check = async extra => {
+    const env = { SOLAPI_TPL_ORDERED: 'KA01', KAKAO_PF_ID: 'profile', POSTGRES_URL: 'configured', ...extra };
+    const res = await run(request('GET', { query: { resource: 'templates' } }), deps({ env }));
+    const item = res.body.items[0];
+    assert.equal(item.program_use, true);
+    return item.program_active;
+  };
+  assert.equal(await check({}), false);
+  assert.equal(await check({ CUSTOMER_NOTIFY_CHANNEL: 'alimtalk' }), true);
+  assert.equal(await check({ CUSTOMER_NOTIFY_CHANNEL: 'alimtalk', SOLAPI_TPL_ORDERED: '', SOLAPI_TPL_SHIPPED: 'KA01' }), false);
+  assert.equal(await check({ CUSTOMER_NOTIFY_CHANNEL: 'alimtalk', SOLAPI_TPL_ORDERED: '', SMS_CONSOLE_PROTECTED_TEMPLATE_IDS: 'KA01' }), false);
 });

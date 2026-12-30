@@ -12,7 +12,7 @@ function StatusCell({ group }) {
   return (
     <span className="sgt-status">
       <span className="sgt-status-total">총 {group.total || 0}건</span>
-      <strong className="sgt-status-label">{group.status_label || group.status || '-'}</strong>
+      <strong className="sgt-status-label">{group.inferred ? '메시지 기준' : group.status_label || group.status || '-'}</strong>
       {done ? <span className="sgt-check" aria-hidden="true">✓</span> : null}
     </span>
   );

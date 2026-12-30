@@ -678,19 +678,23 @@ export function ataLinkLine(entry, status) {
   const effective = autoEffective(status);
   const catchup = entry.autoKind === AUTO_KIND && entry.autoCatchupAt && entry.autoAtaTemplate && entry.autoAtaTemplate !== BMS_TEMPLATE_ID
     ? catchupLine(entry) : '';
-  return joinDot(when, timeText, '1회', effective.text, catchup, status ? `최근 7일 ${Number(status.sent_7d) || 0}건` : '', catchupPausedText(status));
+  return joinDot(when, timeText, '1회', effective.text, catchup, status ? `프로그램 처리 7일 ${autoCountLabel(status.sent_7d)}` : '', catchupPausedText(status));
 }
+
+export const autoCountLabel = (value) => value === undefined || value === null || value === '' || !Number.isFinite(Number(value)) ? '확인 못 함' : `${Number(value)}건`;
+export const autoTargetLabel = (status) => status?.enabled === false ? '오늘 대상 미리보기' : '오늘 남은 대상';
 
 // 현황 한 줄 (resource=auto_status 응답)
 export function autoStatusLine(status) {
   if (!status) return '';
   return joinDot(
     autoEffective(status).text,
-    `오늘 대상 ${Number(status.today_targets) || 0}`,
-    `최근 7일 ${Number(status.sent_7d) || 0}`,
-    `누적 ${Number(status.sent_total) || 0}`,
-    `확인 필요 ${Number(status.uncertain_total) || 0}`,
-    `마지막 ${shortDate(status.last_sent_date) || '없음'}`,
+    `${autoTargetLabel(status)} ${autoCountLabel(status.today_targets)}`,
+    `오늘 프로그램 처리 ${autoCountLabel(status.sent_today)}`,
+    `7일 프로그램 처리 ${autoCountLabel(status.sent_7d)}`,
+    `누적 프로그램 처리 ${autoCountLabel(status.sent_total)}`,
+    `확인 필요 ${autoCountLabel(status.uncertain_total)}`,
+    `마지막 ${shortDate(status.last_sent_date) || (status.last_sent_date === '' ? '없음' : '확인 못 함')}`,
     catchupPausedText(status),
   );
 }

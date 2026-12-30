@@ -47,7 +47,7 @@ test('autoTargetText: 종류별 실제 조건', () => {
 });
 
 test('autoStatusLine: 실제 판정 글자가 앞에 온다', () => {
-  assert.ok(autoStatusLine({ enabled: true, no_provider: true }).startsWith('켜짐(막힘: 발송 업체 설정 없음) · 오늘 대상 0'));
+  assert.ok(autoStatusLine({ enabled: true, no_provider: true }).startsWith('켜짐(막힘: 발송 업체 설정 없음) · 오늘 남은 대상 확인 못 함'));
   assert.ok(autoStatusLine({ enabled: false }).startsWith('꺼짐 · '));
   assert.equal(autoStatusLine(null), '');
 });

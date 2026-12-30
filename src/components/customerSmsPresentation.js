@@ -80,9 +80,14 @@ export function canSelectReviewCustomer(item, connection) {
 export function customerChannelBadge(channel) {
   const raw = String(channel || '').trim();
   if (!raw) return { tone: 'muted', label: '채널 미확인' };
+  if (raw.includes('→')) {
+    const attempts = raw.split('→').map(customerChannelBadge);
+    return { tone: attempts.at(-1).tone, label: attempts.map(attempt => attempt.label).join(' → ') };
+  }
   const upper = raw.toUpperCase();
   if (upper.startsWith('BMS') || raw.includes('브랜드')) return { tone: 'bms', label: '브랜드메시지' };
-  if (upper === 'ATA' || upper === 'CTI' || upper === 'CTA' || upper.includes('ALIMTALK') || raw.includes('알림톡')) {
+  if (upper === 'CTI' || upper === 'CTA' || raw.includes('친구톡')) return { tone: 'bms', label: '친구톡' };
+  if (upper === 'ATA' || upper.includes('ALIMTALK') || raw.includes('알림톡')) {
     return { tone: 'ata', label: '알림톡' };
   }
   if (upper === 'MMS' || /사진/.test(raw)) return { tone: 'mms', label: '사진 문자' };
