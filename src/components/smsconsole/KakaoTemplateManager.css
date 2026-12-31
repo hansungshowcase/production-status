@@ -257,6 +257,9 @@
 .ktm-linked-actions .sac-row { margin-top: 0; justify-content: flex-end; }
 .ktm-linked-actions .ktm-btn { min-height: 30px; padding: 0 9px; font-size: 12px; }
 .ktm-linked-cond { margin: 0; font-size: 13px; color: #333d4b; line-height: 1.45; overflow-wrap: anywhere; }
+.ktm-linked-card > .today-delivery { margin-bottom: 0; }
+.ktm-template-total-label { font-size: 12px; font-weight: 600; color: var(--smsc-muted, #6b7684); overflow-wrap: anywhere; }
+.ktm-cond-col > .ktm-template-total-label { display: block; margin-bottom: 4px; }
 .ktm-linked-alert { margin: 2px 0 0; }
 
 .ktm-card-target { order: 3; flex: 1 1 100%; font-size: 12.5px; color: var(--smsc-muted, #6b7684); overflow-wrap: anywhere; }

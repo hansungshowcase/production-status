@@ -123,9 +123,15 @@ test('같은 날 실제 발송이 있어도 주소 불명과 번호 누락은 �
   assert.match(success.note, /우편번호.*휴대폰/);
   assert.match(read(source).note, /시·군·구/);
   assert.match(read(source, { partial: true }).note, /우편번호/);
-  autoStatus.region_review = { date: log.date, already_invited: true };
-  assert.match(read(source).note, /동일한 유튜브/);
-  assert.equal(read(source, { auto_template_counts: { 35: row } }).note, '');
   autoStatus.region_review.date = '2026-12-30';
   assert.equal(read(source).note, undefined);
+});
+
+test('같은 본문을 각각 등록한 두 공정은 자기 등록의 실적만 표시한다', () => {
+  const counts = { auto_template_counts: { 34: { ...row, total: 1, success: 1 }, 35: row } };
+  assert.equal(read({ autoId: 34 }, counts).text, '오늘 1건 발송 성공');
+  assert.equal(read({ autoId: 35 }, counts).text, '오늘 4건 발송 성공');
+  delete counts.auto_template_counts[35];
+  assert.equal(read({ autoId: 35 }, counts).text, '오늘 발송 없음');
+  assert.equal(read({ autoId: 35 }, counts).note, undefined);
 });

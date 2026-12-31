@@ -113,6 +113,29 @@ test('대상 계산: 출고일+N 이 오늘인 출고 건만 알림톡(문자 �
   assert.equal(provider.calls.kakao.length, 1);
 });
 
+test('같은 승인 알림톡으로 따로 등록한 두 문구는 그날 같은 주문·번호에 각각 발송하고 문구별 재실행만 막는다', async () => {
+  const db = fakeDb({ orders: [order(1, '010-1111-2222', '2026-11-17', '가나다')] });
+  const provider = fakeProvider();
+  const registrations = [tpl({ id: 31, name: '리뷰 안내 A' }), tpl({ id: 32, name: '리뷰 안내 B' })];
+  for (const registration of registrations) {
+    const out = await go(db, provider, registration);
+    assert.deepEqual([out.claimed, out.sent], [1, 1], registration.name);
+  }
+  assert.equal(provider.calls.kakao.length, 2);
+  assert.deepEqual(provider.calls.kakao[0], provider.calls.kakao[1], '실제 알림톡 내용과 수신번호는 같다');
+  assert.deepEqual(db.state.sends.map(row => [row.template_id, row.order_id, row.kst_date, row.status]), [
+    [31, 1, '2026-11-20', 'sent'], [32, 1, '2026-11-20', 'sent'],
+  ]);
+  assert.equal(db.state.sends[0].dedupe_key, db.state.sends[1].dedupe_key);
+  for (const registration of registrations) {
+    const out = await go(db, provider, registration);
+    assert.deepEqual([out.claimed, out.sent], [0, 0], registration.name);
+  }
+  assert.equal(provider.calls.kakao.length, 2);
+  assert.equal(provider.calls.each.length, 0);
+  assert.equal(db.state.sends.length, 2);
+});
+
 test('켠 날 이후 규칙: 출고일+N 이 켠 날(KST)보다 이르면 보내지 않고, 같은 날이면 보내며, 켠 시각이 없으면 무동작', async () => {
   const orders = [order(1, '010-1111-2222', '2026-11-17')];
   const late = await go(fakeDb({ orders }), fakeProvider(), tpl({ auto_enabled_at: '2026-11-20T16:00:00.000Z' })); // KST 11-21 에 켬 → 11-20 분은 켜기 전

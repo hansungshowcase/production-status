@@ -11,7 +11,6 @@ import { BMS_TEMPLATE_ID, bmsReady, bmsTestInWindow, isBmsTemplate, parseBmsConf
 import { dueMarkEntries, ataReady, ataSendVars, nameVars, balanceShortFor, buildEventParts, catchupActive, catchupDailyCap, catchupMaxPerDay, cronLastRun, ensureEventSchema, eventExampleText, eventPhoneHash, fillVars, eventStatus, eventToggleOn, inTimedWindow, kstMinutes, loadEventTemplate, noteSkip, runEventSend, runGuarded, withEffective } from './smsEventSend.js';
 import { buildAdminCopySms, sendAdminCopySms } from './adminCopySms.js';
 import { deliveryRegion, isSeoulGyeonggiAddress } from '../../shared/addressRegion.js';
-import { claimInterview, isInterviewRule, loadInterviewHistory } from './youtubeInterviewClaims.js';
 
 export { buildAdminCopySms };
 
@@ -255,6 +254,33 @@ export async function recordAutoOptouts(db, phones = []) {
   return saved;
 }
 
+// 별도 등록한 동일 광고는 각 발송 조건을 따른다. 내용, 사진, 발신 설정이 동일한 일반 발송의
+// 성공 행만 하루 제한에서 뺀다. 같은 번호의 다른 광고, 불확실한 행, 일괄 발송은 여전히 제한한다.
+export async function dailyAdBlockers(db, today, templateId, hashes = null) {
+  if (hashes && !hashes.length) return [];
+  const filter = hashes ? ` AND phone_hash IN (${placeholders(hashes)})` : '';
+  const { rows } = await db.execute({
+    sql: `SELECT DISTINCT phone_hash FROM sms_auto_sends WHERE kst_date = ? AND status <> 'failed'${filter}
+      AND NOT EXISTS (
+        SELECT 1 FROM sms_text_templates previous
+        JOIN sms_text_templates current_rule ON current_rule.id = ?
+        WHERE previous.id = sms_auto_sends.template_id AND previous.id <> current_rule.id
+          AND sms_auto_sends.status = 'sent' AND COALESCE(sms_auto_sends.kind, '') <> 'catchup'
+          AND previous.updated_at <= sms_auto_sends.created_at
+          AND previous.auto_enabled = true AND current_rule.auto_enabled = true
+          AND previous.auto_msg_type = 'ad' AND current_rule.auto_msg_type = 'ad'
+          AND previous.auto_audience = 'customer' AND current_rule.auto_audience = 'customer'
+          AND COALESCE(previous.auto_ata_template, '') = '' AND COALESCE(current_rule.auto_ata_template, '') = ''
+          AND COALESCE(previous.auto_chain, '') = '' AND COALESCE(current_rule.auto_chain, '') = ''
+          AND TRIM(current_rule.body) <> '' AND previous.body = current_rule.body
+          AND COALESCE(previous.image, '') = COALESCE(current_rule.image, '')
+          AND COALESCE(previous.images, '') = COALESCE(current_rule.images, '')
+      )`,
+    args: [today, ...(hashes || []), templateId],
+  });
+  return (rows || []).map(row => row.phone_hash);
+}
+
 // 수신거부·이미 보낸(선점한) 번호·주문(회차별)·오늘 이미 나간 번호를 뺀 오늘 대상. 모든 회차를 한 목록으로 합친다.
 // 회차 r(1..repeat)의 예정일 = 기준일 + days + (r−1)×interval. r≥2 는 같은 문구·같은 번호의 r−1 이 'sent' 일 때만.
 // 번호당 1건(낮은 회차 우선), 결과는 예정일이 오래된 순. auto_send_from 전이면 대상 없음.
@@ -283,24 +309,11 @@ async function eligibleTargets(db, template, { nowMs, startDate, regionCheck }) 
     }
   }
   if (!raw.length) return [];
-  // 문구별 1회 규칙은 유지하고, 같은 유튜브 초대장을 다른 공정에서 이미 받은 고객만 중복 제외한다.
-  if (isInterviewRule(template)) {
-    const prior = await loadInterviewHistory(db, template, today);
-    for (const row of prior) {
-      claimedHash.add(`${row.phone_hash}|${roundOf(row)}`);
-      if (row.order_id != null) claimedOrder.add(`${Number(row.order_id)}|${roundOf(row)}`);
-    }
-    if (regionCheck && prior.length) {
-      const reached = prior.filter(row => row.status === 'sent');
-      const due = raw.filter(t => t.due === today);
-      regionCheck.alreadyInvited = due.length > 0 && due.every(t => reached.some(row =>
-        row.phone_hash === phoneHash(t.phone) || Number(row.order_id) === t.orderId));
-    }
-  }
+  // 같은 본문으로 여러 공정을 등록해도 각 등록의 발송 이력과 회차만 확인한다.
   const optouts = new Set(((await db.execute({ sql: 'SELECT phone_hash FROM sms_optouts', args: [] })).rows || []).map(row => row.phone_hash));
-  const todayHash = new Set(((await db.execute({ sql: "SELECT DISTINCT phone_hash FROM sms_auto_sends WHERE kst_date = ? AND status <> 'failed'", args: [today] })).rows || []).map(row => row.phone_hash));
   const chain = template.auto_chain;
   const plainAd = Boolean(chain?.after || chain?.plain); // 연쇄·plain 문구는 광고 하루 1통 규칙을 적용하지 않는다(Make 와 같게)
+  const todayHash = plainAd ? new Set() : new Set(await dailyAdBlockers(db, today, template.id));
   const bmsToday = plainAd ? new Set() : await todayBmsHashes(db, today); // 오늘 브랜드메시지(광고)가 나간 번호는 광고 문자를 보내지 않는다(광고 하루 1통). 연쇄 문구는 반대로 앞 문구를 받은 번호에만 나간다.
   const chainOk = chain?.after ? await chainReceivedHashes(db, chain.after, today) : null; // after 가 없으면 연쇄 판정을 하지 않는다
   const free = raw.filter(t => {
@@ -433,19 +446,15 @@ export async function runAutoSend(template, { db, provider, env = process.env, n
   // ⑦ 선점: 여러 행 INSERT 1번. 돌아온 행만 보낸다. (회차 round 포함, 모든 회차 대상을 한 번에)
   if (timeShort()) return { ...out, ran: true, reason: 'time' };
   // 이전에 통째 실패('failed')로 남은 행도 유일 인덱스를 잡고 있으므로, 다시 보낼 번호·주문의 실패 행만 먼저 지운다(2026-11-18 사장님 결정: 접수 0건 실패는 다시 대상). 그 실행의 실패 사유는 건너뜀 사유에 남아 있다.
-  const interview = isInterviewRule(template);
   // 후보 조회와 선점 사이에 다른 실행이 기록한 영구 거절도 보존한다.
-  const retryGuard = interview ? " AND COALESCE(reason, '') NOT IN ('080 수신거부', '수신번호 거절')" : '';
-  await db.execute({ sql: `DELETE FROM sms_auto_sends WHERE template_id = ? AND status = 'failed'${retryGuard} AND (phone_hash IN (${placeholders(sendList)}) OR order_id IN (${placeholders(sendList)}))`, args: [template.id, ...sendList.map(t => t.hash), ...sendList.map(t => t.orderId)] });
+  await db.execute({ sql: `DELETE FROM sms_auto_sends WHERE template_id = ? AND status = 'failed' AND COALESCE(reason, '') NOT IN ('080 수신거부', '수신번호 거절') AND (phone_hash IN (${placeholders(sendList)}) OR order_id IN (${placeholders(sendList)}))`, args: [template.id, ...sendList.map(t => t.hash), ...sendList.map(t => t.orderId)] });
   const withKind = catchupPicked.length > 0; // 일괄 항목이 섞였을 때만 kind 칸을 넣는다(평소 항목은 NULL)
   const values = sendList.map(t => (withKind ? `(?, ?, ?, ?, ?, ?, 'claimed', ?, ${t.catchup ? "'catchup'" : 'NULL'})` : "(?, ?, ?, ?, ?, ?, 'claimed', ?)")).join(', ');
   const claimArgs = sendList.flatMap(t => [template.id, t.hash, t.phone.slice(-4), t.orderId, t.shipDate, today, t.round]);
-  const claimedRows = interview
-    ? await claimInterview(db, template, sendList, today)
-    : (await db.execute({
-      sql: `INSERT INTO sms_auto_sends (template_id, phone_hash, phone_last4, order_id, ship_date, kst_date, status, round${withKind ? ', kind' : ''}) VALUES ${values} ON CONFLICT DO NOTHING RETURNING id, phone_hash, round`,
-      args: claimArgs,
-    })).rows || [];
+  const claimedRows = (await db.execute({
+    sql: `INSERT INTO sms_auto_sends (template_id, phone_hash, phone_last4, order_id, ship_date, kst_date, status, round${withKind ? ', kind' : ''}) VALUES ${values} ON CONFLICT DO NOTHING RETURNING id, phone_hash, round`,
+    args: claimArgs,
+  })).rows || [];
   const byHash = new Map(sendList.map(t => [t.hash, t]));
   let active = claimedRows.map(row => ({ id: Number(row.id), target: byHash.get(row.phone_hash) })).filter(item => item.target);
   // 크론이 겹쳐 돌았을 때: 선점 뒤 오늘 합계가 상한을 넘으면 넘은 행은 지우고 보내지 않는다.
@@ -483,8 +492,8 @@ export async function runAutoSend(template, { db, provider, env = process.env, n
     if (stop) { partStatus.push('skipped'); continue; }
     await waitBeforePart(partIndex, { env, sleep }); // 앞 통이 먼저 도착하게 통 사이에 기다린다(마감 검사는 그 뒤)
     if (tick() >= endAt) {
-      // 한 통도 발송 요청하지 않은 초대장은 다음 실행에서 다시 확인한다. 일부 발송 뒤에는 선점을 유지한다.
-      if (interview && partIndex === 0) {
+      // 한 통도 발송 요청하지 않은 대상은 다음 실행에서 다시 확인한다. 일부 발송 뒤에는 선점을 유지한다.
+      if (partIndex === 0) {
         await db.execute({ sql: `DELETE FROM sms_auto_sends WHERE status = 'claimed' AND id IN (${placeholders(active)})`, args: active.map(item => item.id) });
         return { ...out, claimed: 0, reason: 'time' };
       }
@@ -791,9 +800,8 @@ export async function autoStatus(db, { id, nowMs = Date.now(), env = process.env
     enabled: template.auto_enabled && autoSettings(env).on,
     no_provider: !vendor || typeof vendor.sendEach !== 'function' || !from || !hasSolapiCredentials(),
     ata_backoff: backoff, sms_backoff: backoff,
-    ...(template.auto_repeat === 1 && (regionCheck.unknown || regionCheck.missingPhone || regionCheck.alreadyInvited)
-      ? { region_review: { date: today, unknown: !!regionCheck.unknown, missing_phone: !!regionCheck.missingPhone,
-        already_invited: !!regionCheck.alreadyInvited && !todayTargets && !sentToday } } : {}),
+    ...(template.auto_repeat === 1 && (regionCheck.unknown || regionCheck.missingPhone)
+      ? { region_review: { date: today, unknown: !!regionCheck.unknown, missing_phone: !!regionCheck.missingPhone } } : {}),
     ...(template.auto_repeat === 1 && regionCheck.hasOrders && !regionCheck.matched && !todayTargets && !sentToday
       ? { region_miss: { date: today, basis: addDays(today, -template.auto_days) } } : {}),
     failed_7d: failed7, auto_skip_reason: template.auto_skip_reason || '', cron_last_run: await cronLastRun(db), days: template.auto_days, start_date: template.auto_start_date || '',

@@ -13,7 +13,7 @@
 .stf-form .stf-chip.is-active,
 .stf-form .stf-chip.is-active:hover:not(:disabled),
 .stf-form .stf-chip.is-active:focus-visible { border-color: #191f28; background: #191f28; color: #fff; font-weight: 600; }
-.stf-form .stf-chip.is-dup,
+.stf-form .stf-chip { max-width: 100%; height: auto; padding-block: 5px; white-space: normal; overflow-wrap: anywhere; }
 .stf-form .stf-chip.is-failed { border-color: #d92d20; color: #b42318; }
 .stf-dot { display: inline-block; width: 6px; height: 6px; margin-left: 5px; border-radius: 50%; background: #3b82f6; vertical-align: middle; }
 

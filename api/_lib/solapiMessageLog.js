@@ -135,11 +135,21 @@ export function collapseReplacements(messages = []) {
     list.sort((a, b) => Date.parse(a.dateCreated || '') - Date.parse(b.dateCreated || '') || Number(Boolean(a.replacement)) - Number(Boolean(b.replacement)));
     const local = [];
     for (const message of list) {
-      if (message.replacement && local.length) {
-        const last = local.at(-1);
-        last.final = message;
-        last.replaced = true;
-      } else local.push({ orig: message, final: message, replaced: false });
+      if (message.replacement) {
+        // 같은 번호가 두 번 요청된 경우에도 대체 문자는 원본 한 건에 한 번만 연결한다.
+        // 먼저 접수된 미연결 원본부터 확인하고 이미 성공한 건이나 다른 승인 문구를 덮어쓰지 않는다.
+        const templateId = message.kakaoOptions?.templateId;
+        const target = local.find(({ orig, replaced }) => !replaced && !orig.replacement
+          && codeOf(orig) !== '4000' && orig.kakaoOptions?.disableSms !== true
+          && (isKakaoType(orig.type) || orig.kakaoOptions?.templateId)
+          && (!templateId || !orig.kakaoOptions?.templateId || templateId === orig.kakaoOptions.templateId));
+        if (target) {
+          target.final = message;
+          target.replaced = true;
+          continue;
+        }
+      }
+      local.push({ orig: message, final: message, replaced: false });
     }
     entries.push(...local);
   }

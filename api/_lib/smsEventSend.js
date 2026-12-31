@@ -10,7 +10,7 @@ import { ALERT_ROUTES, canonicalAlertRecipientName } from './alertRoutes.js';
 import { clearPhones, cafe24Connected, pollSignups, purgeStalePhones, signupCandidates } from './cafe24.js';
 import { AUTO_KIND_PROCESS, AUTO_KIND_PROCESS_COMPLETED, ensureTextTemplateSchema, infoCheck, INFO_CHECK_MESSAGE, INSTANT_KINDS, isAtaTemplate, isDayAta, isEventKind, isInfoKind, isInfoTemplate, isInstantKind, isLeadAd, isLeadKind, isProcessPlusKind, LEAD_KINDS, leadAdBlocked, parseAutoChain, parseStaffIds, sendTimeMinutes, storedImages } from './smsTextTemplates.js';
 import { leadCandidates, leadSourcesConnected } from './smsLeads.js';
-import { AD_CATCHUP_PER_RUN, buildParts as buildAdParts, costOf as adCostOf, ensureAutoSchema, findTargets, phoneHash as autoPhoneHash, recordAutoOptouts } from './smsAutoSend.js'; // 출고 대상 조회 재사용(순환 import: 호출 시점에만 쓴다)
+import { AD_CATCHUP_PER_RUN, buildParts as buildAdParts, costOf as adCostOf, dailyAdBlockers, ensureAutoSchema, findTargets, phoneHash as autoPhoneHash, recordAutoOptouts } from './smsAutoSend.js'; // 출고 대상 조회 재사용(순환 import: 호출 시점에만 쓴다)
 import { pollAirtableLeads } from './airtableLeads.js';
 import * as kakaoTemplates from './kakaoTemplates.js';
 import { sendAdminCopySms } from './adminCopySms.js';
@@ -484,7 +484,7 @@ async function pending(db, template, deps) {
     for (let i = 0; i < hashes.length; i += KEY_CHUNK) {
       const chunk = hashes.slice(i, i + KEY_CHUNK);
       const eventChunk = eventHashes.slice(i, i + KEY_CHUNK);
-      for (const row of (await db.execute({ sql: `SELECT DISTINCT phone_hash FROM sms_auto_sends WHERE kst_date = ? AND status <> 'failed' AND phone_hash IN (${placeholders(chunk)})`, args: [today, ...chunk] })).rows || []) taken.add(row.phone_hash);
+      for (const hash of await dailyAdBlockers(db, today, template.id, chunk)) taken.add(hash);
       for (const row of (await db.execute({ sql: `SELECT DISTINCT e.phone_hash FROM sms_event_sends e JOIN sms_text_templates t ON t.id = e.template_id WHERE e.kst_date = ? AND e.status <> 'failed' AND t.auto_ata_template = ? AND e.phone_hash IN (${placeholders(eventChunk)})`, args: [today, BMS_TEMPLATE_ID, ...eventChunk] })).rows || []) taken.add(row.phone_hash);
     }
     items = items.filter(item => !taken.has(autoPhoneHash(item.phone)) && !taken.has(hashOf(item.phone)));

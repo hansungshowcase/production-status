@@ -403,12 +403,16 @@ export default function SmsTextTemplateForm({ onSend, onCancel, onSaved, initial
     setImageError('');
   };
   const forms = stages.map(item => (item.key === activeKey ? collect() : item.form));
-  const dupSet = duplicateStages(forms);
+  const sameDays = duplicateStages(forms);
   const dirtyOf = (item, f) => item.base === null || stageDirtySig(f) !== item.base || (merge && f.images.length >= 2);
   const multi = stages.length > 1;
   const dirtyCount = multi ? stages.filter((item, i) => dirtyOf(item, forms[i])).length : 0;
   const showStages = !cloneFromName && (hasStageRow(autoKind, siblings) || multi);
-  const chips = stages.map((item, i) => ({ key: item.key, label: stageLabel(forms[i]), order: stageOrder(forms[i]), dirty: multi && dirtyOf(item, forms[i]), dup: dupSet.has(i), failed: item.failed && item.key !== activeKey, idx: i })).sort((a, b) => (a.order ?? 9999) - (b.order ?? 9999) || a.idx - b.idx);
+  const chips = stages.map((item, i) => {
+    const form = forms[i];
+    const label = sameDays.has(i) ? `${stageLabel(form)} · ${form.name.trim() || `새 등록 ${i + 1}`}` : stageLabel(form);
+    return { key: item.key, label, order: stageOrder(form), dirty: multi && dirtyOf(item, form), failed: item.failed && item.key !== activeKey, idx: i };
+  }).sort((a, b) => (a.order ?? 9999) - (b.order ?? 9999) || a.idx - b.idx);
   const switchTo = key => {
     if (key === activeKey) return;
     const target = stages.find(item => item.key === key);
@@ -423,6 +427,7 @@ export default function SmsTextTemplateForm({ onSend, onCancel, onSaved, initial
     const key = `n${nextKey.current}`;
     nextKey.current += 1;
     const form = newStageValues(cur, withContent);
+    if (withContent) form.name = suggestCloneName(cur.name, form, [...existingNames, ...forms.map(f => f.name)]);
     setStages(prev => [...prev.map(item => (item.key === activeKey ? { ...item, form: cur } : item)), { key, id: undefined, form, base: null, failed: false }]);
     applyValues(form);
     setActiveKey(key);
@@ -455,8 +460,6 @@ export default function SmsTextTemplateForm({ onSend, onCancel, onSaved, initial
     const list = stages.map((item, i) => ({ item, f: item.key === activeKey ? cur : item.form, i }));
     const pick = multi ? list.filter(({ item, f }) => dirtyOf(item, f)) : list;
     setStages(prev => prev.map(item => (item.failed ? { ...item, failed: false } : item)));
-    const clash = pick.find(({ i }) => dupSet.has(i));
-    if (multi && clash) { failAt(clash.i, textFormStopText('dup')); return; }
     if (autoKind && ataSelected && !ataTemplate) {
       failAt(stages.findIndex(item => item.key === activeKey), '사용할 카카오 알림톡 템플릿을 골라 주세요');
       return;
@@ -593,14 +596,14 @@ export default function SmsTextTemplateForm({ onSend, onCancel, onSaved, initial
           <div className="stf-stages-wrap">
             <div className="stf-stages" role="group" aria-label="단계">
               {chips.map(chip => (
-                <button key={chip.key} type="button" className={`ktm-btn stf-chip${chip.key === activeKey ? ' is-active' : ''}${chip.dirty ? ' is-dirty' : ''}${chip.dup ? ' is-dup' : ''}${chip.failed ? ' is-failed' : ''}`} aria-pressed={chip.key === activeKey} onClick={() => switchTo(chip.key)}>
+                <button key={chip.key} type="button" className={`ktm-btn stf-chip${chip.key === activeKey ? ' is-active' : ''}${chip.dirty ? ' is-dirty' : ''}${chip.failed ? ' is-failed' : ''}`} aria-pressed={chip.key === activeKey} onClick={() => switchTo(chip.key)}>
                   {chip.label}{chip.dirty ? <i className="stf-dot" aria-hidden="true" /> : null}
                 </button>
               ))}
               {immKind || autoKind === AUTO_KIND_MEMBER_JOINED ? null : <button type="button" className="ktm-btn stf-stage-add" onClick={() => addStage(false)}>+ 단계 추가</button>}
               {immKind || autoKind === AUTO_KIND_MEMBER_JOINED ? null : <button type="button" className="ktm-btn stf-stage-clone" onClick={() => addStage(true)}>현재 단계 복제</button>}
             </div>
-            <p className="stf-stages-note">같은 조건에서 날짜·단계별로 여러 통을 이어서 보낼 수 있습니다.</p>
+            <p className="stf-stages-note">{sameDays.size ? '일수가 같아도 문구별로 따로 저장하고 발송합니다.' : '같은 조건에서 날짜·단계별로 여러 통을 이어서 보낼 수 있습니다.'}</p>
           </div>
         ) : null}
 

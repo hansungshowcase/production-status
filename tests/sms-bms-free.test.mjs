@@ -117,6 +117,30 @@ test('평소 자동 발송: BMS 수단이면 sendBmsEach 로 건별 메시지(�
   assert.equal(db.state.sends[0].status, 'sent');
 });
 
+test('같은 BMS 문구·사진·버튼으로 따로 등록한 두 자동 문구는 동일한 고객 주문에 각각 발송하고 문구별로 멱등 처리한다', async () => {
+  const db = fakeDb({ orders: [order(1, '010-1111-2222', '2026-11-17', '홍길동')] });
+  const vendor = provider();
+  const registrations = [base({ id: 31, name: '구글 리뷰 A' }), base({ id: 32, name: '구글 리뷰 B' })];
+  for (const registration of registrations) {
+    const result = await run(db, vendor, registration);
+    assert.deepEqual([result.claimed, result.sent], [1, 1], registration.name);
+  }
+  assert.equal(vendor.calls.bms.length, 2);
+  assert.deepEqual(vendor.calls.bms[0], vendor.calls.bms[1], '두 등록의 실제 발송 내용은 동일하다');
+  assert.deepEqual(db.state.sends.map(row => [row.template_id, row.order_id, row.kst_date, row.status]), [
+    [31, 1, '2026-11-20', 'sent'], [32, 1, '2026-11-20', 'sent'],
+  ]);
+  assert.equal(db.state.sends[0].dedupe_key, db.state.sends[1].dedupe_key);
+  for (const registration of registrations) {
+    const result = await run(db, vendor, registration);
+    assert.deepEqual([result.claimed, result.sent], [0, 0], registration.name);
+  }
+  assert.equal(vendor.calls.bms.length, 2);
+  assert.equal(vendor.calls.kakao.length, 0);
+  assert.equal(vendor.calls.each.length, 0);
+  assert.equal(db.state.sends.length, 2);
+});
+
 test('이미 출고된 주문 일괄 발송: 범위 끝 = 오늘 − N일, 크론 1번에 SMS_CATCHUP_PER_RUN 건, 하루 상한을 지킨다', async () => {
   const orders = [...threeOrders, order(4, '010-7777-8888', '2026-11-18', '라'), order(5, '010-9999-0000', '2026-11-20', '마')];
   const db = fakeDb({ orders });

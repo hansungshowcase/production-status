@@ -555,3 +555,11 @@ test('smsDisplayCategory / kakaoDisplayCategory: 리뷰·소개혜택·직원 �
   assert.equal(kakaoDisplayCategory({ name: '출고 완료 안내', audience: '고객' }).groupKey, 'k-order');
   assert.equal(kakaoDisplayCategory({ name: '담당자 확인 알림', audience: '직원' }).groupKey, 'k-staff');
 });
+
+test('같은 조건과 일수로 등록한 문구는 이름·내용·시각에 상관없이 각각의 항목으로 남긴다', () => {
+  const base = { autoKind: 'order_plus_days', autoDays: 0, autoAudience: 'customer', autoEnabled: true, name: '주의사항', preview: '같은 내용', autoSendTime: '18:00' };
+  const rows = groupFlows([{ ...base, id: 25 }, { ...base, id: 26 }, { ...base, id: 27, autoSendTime: '19:00' },
+    { ...base, id: 28, autoDays: 1 }, { ...base, id: 29, autoDays: 3 }]);
+  assert.deepEqual(rows.filter(x => x.single).map(x => [x.key, x.entry.id]), [['m-25', 25], ['m-26', 26], ['m-27', 27]]);
+  assert.deepEqual(rows.find(x => !x.single).steps.map(x => x.id), [28, 29]);
+});

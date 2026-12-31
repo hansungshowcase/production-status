@@ -317,7 +317,6 @@ export function textFormStopText(reason) {
   if (reason === 'copyTo') return '관리자 확인 번호는 휴대폰 번호로 넣어 주세요';
   if (reason === 'offset') return '일수는 0부터 365 사이로 넣어 주세요';
   if (reason === 'step') return '공정을 골라 주세요';
-  if (reason === 'dup') return '같은 일수 단계가 있습니다';
   if (reason === 'cafe24_not_connected') return '카페24 연결이 아직 안 됐습니다';
   if (reason === 'lead_source_not_connected') return '가입·문의 정보 연결이 아직 안 됐습니다.';
   if (reason === 'ata_not_ready') return '선택한 알림톡 템플릿이 아직 쓸 수 없는 상태입니다.';
@@ -495,14 +494,17 @@ export function stageLabel(f) {
   if (isImmediateKind(f.autoKind) || f.autoKind === AUTO_KIND_MEMBER_JOINED) return '즉시';
   return n === 0 ? '당일' : `${n}일`;
 }
-// 같은 종류·같은 순서값인 단계들의 자리(한 사람에게 2통 방지). → Set<index>
+// 단계의 같은 표시를 이름으로 구분하기 위한 위치다. 저장과 발송은 각 등록 ID별로 처리한다.
 export function duplicateStages(forms) {
-  const seen = new Map();
-  // 날짜 기준은 공정 조건이 다르면 다른 단계다. 즉시형(주문 등록 시·공정 시작/완료 시·회원가입 시)은 공정·받는 사람까지 같으면 중복이다(둘 다 발송됨).
-  forms.forEach((f, i) => { const n = stageOrder(f); if (n === null) return; const imm = isImmediateKind(f.autoKind) || f.autoKind === AUTO_KIND_MEMBER_JOINED; const key = imm ? `${f.autoKind}|${f.step || ''}|${f.audience || ''}|${[...(f.staff || [])].sort().join(',')}` : `${f.autoKind}|${n}|${f.unlessStep || ''}${f.autoKind === AUTO_KIND_LEAD_PLUS && f.leadSource ? `|${f.leadSource}` : ''}`; seen.set(key, [...(seen.get(key) || []), i]); });
-  const out = new Set();
-  seen.forEach((list) => { if (list.length > 1) list.forEach((i) => out.add(i)); });
-  return out;
+  const first = new Map();
+  const repeated = new Set();
+  forms.forEach((form, i) => {
+    if (stageOrder(form) === null) return;
+    const label = stageLabel(form);
+    if (!first.has(label)) first.set(label, i);
+    else { repeated.add(first.get(label)); repeated.add(i); }
+  });
+  return repeated;
 }
 // 바뀜 판정용 짧은 서명(키 순서를 고정해 formValuesFromItem 과 collect 순서를 같게 맞추고, 사진은 길이·앞뒤 일부만 본다)
 export function stageDirtySig(f) {

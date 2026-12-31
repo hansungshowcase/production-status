@@ -115,8 +115,11 @@ test('흐름 켜짐 수는 tone on·part 를 센다(화면 소스 확인)', asyn
   const { readFileSync } = await import('node:fs');
   const src = readFileSync(new URL('../src/components/smsconsole/SmsTemplateList.jsx', import.meta.url), 'utf8');
   assert.match(src, /groupFlows\(sortedMine, \(entry\) => \['on', 'part'\]\.includes\(effOf\(entry\)\.tone\)\)/);
-  const flows = groupFlows([{ id: 1, autoKind: 'order_created', autoEnabled: true }, { id: 2, autoKind: 'order_created', autoEnabled: true }], (e) => ['on', 'part'].includes(e.id === 1 ? 'on' : 'part'));
-  assert.equal(flows[0].on, 2);
+  const enabled = (e) => ['on', 'part'].includes(e.id === 1 ? 'on' : 'part');
+  const steps = [1, 2].map(id => ({ id, autoKind: 'ship_plus_days', autoDays: id, autoEnabled: true }));
+  assert.equal(groupFlows(steps, enabled)[0].on, 2);
+  const sameTrigger = groupFlows(steps.map(({ id }) => ({ id, autoKind: 'order_created', autoEnabled: true })), enabled);
+  assert.deepEqual(sameTrigger.map(row => row.entry.id), [1, 2]);
 });
 
 test('알림톡 카드: 이름과 상태 사이에 공백이 있고 연결된 자동 문구의 대상 줄이 있다(소스 확인)', async () => {
@@ -131,7 +134,7 @@ test('알림톡·브랜드메시지·외부 문구는 목록과 상세에 오늘
   const { readFileSync } = await import('node:fs');
   const src = readFileSync(new URL('../src/components/smsconsole/KakaoTemplateManager.jsx', import.meta.url), 'utf8');
   const css = readFileSync(new URL('../src/components/smsconsole/KakaoTemplateManager.css', import.meta.url), 'utf8');
-  assert.equal((src.match(/<TodayDelivery\b/g) || []).length, 6);
+  assert.equal((src.match(/<TodayDelivery\b/g) || []).length, 7);
   assert.match(src, /<TodayDelivery log=\{dayLog\} templateId=\{item\.id\} compact \/>/);
   assert.match(src, /<TodayDelivery log=\{dayLog\} templateId=\{selected\.id\} onOpenLog=\{onOpenLog\} \/>/);
   for (const key of ['autoId', 'catalogKey']) {
@@ -144,6 +147,15 @@ test('알림톡·브랜드메시지·외부 문구는 목록과 상세에 오늘
   assert.match(src, /catchupPausedText\(st\)/);
   assert.match(src, /최근 7일 발송 시도/);
   assert.match(src, /deleteDecision\(item, usage\)/);
+});
+
+test('동일 알림톡에 연결한 여러 등록을 표시할 때 템플릿 합계와 개별 결과를 구분한다', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/components/smsconsole/KakaoTemplateManager.jsx', import.meta.url), 'utf8');
+  assert.equal((src.match(/linkedEntries.length > 1 \? <span className="ktm-template-total-label">템플릿 전체 합계<\/span>/g) || []).length, 2);
+  assert.match(src, /linkedEntries\.map\(\(entry\) => \{[\s\S]*?<li key=\{entry\.id\} className="ktm-linked-card">[\s\S]*?<TodayDelivery log=\{dayLog\} autoId=\{entry\.id\} autoStatus=\{st\} \/>/);
+  assert.match(src, /const targetEntry = linkedEntries\.length === 1 && linkedEntries\[0\]\.autoKind \? linkedEntries\[0\] : null/);
+  assert.match(src, /자동 발송 등록 \$\{linkedEntries\.length\}개/);
 });
 
 test('콘솔 UI·리뷰 캠페인에 사용자 노출 메이크/Make 문구가 남지 않는다', async () => {

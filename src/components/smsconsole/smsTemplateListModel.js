@@ -294,13 +294,24 @@ export function flowStepText(entry) {
 }
 
 // entries(내 문구) → 앞에서 나온 순서대로 [{ key, label, who, via, time, on, total, steps[], single }]
-// 조건 없는 문구는 { single: true, entry } 한 줄. enabledOf(entry) 로 켜짐을 센다(없으면 autoEnabled).
+// 같은 조건과 일수에 여러 번 등록한 문구는 각각 한 줄로 유지한다. 서로 다른 일수만 단계로 보여준다.
 export function groupFlows(entries, enabledOf = (entry) => Boolean(entry.autoEnabled)) {
   const out = [];
   const byKey = new Map();
-  (Array.isArray(entries) ? entries : []).forEach((entry) => {
-    if (!entry?.autoKind) { out.push({ key: `m-${entry?.id}`, single: true, entry, steps: [] }); return; }
-    const key = `${entry.autoKind}|${entry.autoAudience || 'customer'}|${entry.autoStep || ''}${entry.autoKind === 'lead_plus_days' && entry.autoLeadSource ? `|${entry.autoLeadSource}` : ''}`;
+  const rows = Array.isArray(entries) ? entries : [];
+  const flowKey = entry => `${entry.autoKind}|${entry.autoAudience || 'customer'}|${entry.autoStep || ''}${entry.autoKind === 'lead_plus_days' && entry.autoLeadSource ? `|${entry.autoLeadSource}` : ''}`;
+  const stageCounts = new Map();
+  for (const entry of rows) {
+    if (!entry?.autoKind) continue;
+    const stage = `${flowKey(entry)}|${stepDays(entry)}`;
+    stageCounts.set(stage, (stageCounts.get(stage) || 0) + 1);
+  }
+  rows.forEach((entry) => {
+    const key = entry?.autoKind ? flowKey(entry) : '';
+    if (!key || stageCounts.get(`${key}|${stepDays(entry)}`) > 1) {
+      out.push({ key: `m-${entry?.id}`, single: true, entry, steps: [] });
+      return;
+    }
     let flow = byKey.get(key);
     if (!flow) {
       flow = { key, single: false, steps: [] };

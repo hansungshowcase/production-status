@@ -127,13 +127,16 @@ test('발송 시각: 저장 본문 auto_send_time(날짜형은 값, 즉시형·�
   assert.equal(autoConditionLine({ autoKind: 'lead_plus_days', autoDays: 2 }), '가입·문의 후 2일 뒤 · 오전 9시 30분 · 고객');
 });
 
-test('단계: 같은 일수 중복 판정과 팝업 시작 상태', async () => {
+test('같은 일수의 단계는 이름으로 구분하고 등록 ID는 별도로 유지한다', async () => {
   const { duplicateStages, bootStages, formValuesFromItem, stageLabel } = await import('../src/components/smsconsole/smsTextTemplateFormModel.js');
   const mk = (id, days) => ({ id, name: `n${id}`, body: 'b', autoKind: 'lead_plus_days', days: String(days) });
   assert.deepEqual([...duplicateStages([mk(1, 0), mk(2, 3), mk(3, 3)].map(formValuesFromItem))], [1, 2]);
   assert.equal(duplicateStages([mk(1, 0), mk(2, 3)].map(formValuesFromItem)).size, 0);
   assert.equal(stageLabel(formValuesFromItem(mk(1, 0))), '당일');
   assert.equal(stageLabel(formValuesFromItem(mk(1, 7))), '7일');
+  const sameDay = bootStages(mk(3, 3), [mk(2, 3), mk(3, 3)], false);
+  assert.deepEqual(sameDay.stages.map(s => s.id), [2, 3]);
+  assert.equal(sameDay.activeKey, 's3');
   const single = bootStages(undefined, undefined, false);
   assert.equal(single.stages.length, 1);
   assert.equal(single.stages[0].base, null);

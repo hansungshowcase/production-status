@@ -1354,6 +1354,7 @@ export default function KakaoTemplateManager({
 
         <div className="stl-detail-split">
           <div className="ktm-cond-col">
+            {linkedEntries.length > 1 ? <span className="ktm-template-total-label">템플릿 전체 합계</span> : null}
             <TodayDelivery log={dayLog} templateId={selected.id} onOpenLog={onOpenLog} />
             {singleLinked ? (
               <>
@@ -1368,7 +1369,7 @@ export default function KakaoTemplateManager({
                 {linkedEntries.length > 1 ? (
                   <>
                     <div className="ktm-linked-headrow">
-                      <span className="ktm-linked-head">발송 조건 · {linkedEntries.length}단계</span>
+                      <span className="ktm-linked-head">발송 조건 · 등록 {linkedEntries.length}개</span>
                       <span className="ktm-kind-count">
                         켜짐 {linkedEntries.filter(isEntryActive).length}/{linkedEntries.length}
                       </span>
@@ -1407,6 +1408,7 @@ export default function KakaoTemplateManager({
                             <p className="ktm-linked-cond">
                               {[summary.whenMain, timeStr, summary.whoMain, summary.howMain].filter(Boolean).join(' · ')}
                             </p>
+                            <TodayDelivery log={dayLog} autoId={entry.id} autoStatus={st} />
                             {paused ? (
                               <p className="ktm-alert ktm-linked-alert" role="alert">
                                 {paused}
@@ -1612,7 +1614,7 @@ export default function KakaoTemplateManager({
     const cardExtras = nonMakeExtras(item.id, sent);
     const cardLight = ataLightOf(item);
     const light = cardLight.tone;
-    const targetEntry = linkedEntries.find((entry) => entry.autoKind) || null;
+    const targetEntry = linkedEntries.length === 1 && linkedEntries[0].autoKind ? linkedEntries[0] : null;
     const picked = item.id === selectedId;
     const ataPrice = Number.isFinite(data?.ata_unit) ? `${data.ata_unit.toLocaleString('ko-KR')}원` : '단가 확인 못 함';
 
@@ -1622,7 +1624,7 @@ export default function KakaoTemplateManager({
       const t = compactTimeText(s);
       condShort = [s.whenMain, t].filter(Boolean).join(' · ');
     } else if (linkedEntries.length > 1) {
-      condShort = `자동 발송 ${linkedEntries.length}단계 (${linkedOn}/${linkedEntries.length} 켜짐)`;
+      condShort = `자동 발송 등록 ${linkedEntries.length}개 (${linkedOn}/${linkedEntries.length} 켜짐)`;
     } else if (item.program_use && item.program_active === false) {
       condShort = '고객 알림에 이 알림톡을 사용하지 않음';
     } else if (cardExtras?.trigger) {
@@ -1658,6 +1660,7 @@ export default function KakaoTemplateManager({
           </div>
           {targetEntry ? <span className="ktm-card-target" title={autoTargetText(targetEntry)}>대상: {autoTargetText(targetEntry)}</span> : null}
           <div className="stl-item-badges">
+            {linkedEntries.length > 1 ? <span className="ktm-template-total-label">템플릿 전체 합계</span> : null}
             <TodayDelivery log={dayLog} templateId={item.id} compact />
             {item.program_use ? <span className="ktm-badge ktm-badge--info">프로그램 알림</span> : null}
           </div>

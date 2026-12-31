@@ -24,7 +24,6 @@ export function todayDelivery({ log, templateId, autoId, catalogKey, autoStatus,
   if (!id || !map || typeof map !== 'object' || Array.isArray(map)) return unavailable;
   const incomplete = log.delivery_incomplete || (log.groups_lookup_partial ?? log.groups_partial);
   const idle = { ...unavailable, tone: 'idle', text: '오늘 발송 없음' };
-  if (review?.already_invited && !issues.length) idle.note = '다른 공정에서 동일한 유튜브 안내를 이미 발송 요청했습니다.';
   if (!Object.hasOwn(map, id)) return audience || incomplete ? unavailable : idle;
   const row = map[id];
   if (!row || row.partial || (log.groups_partial && row.pending)) return unavailable;

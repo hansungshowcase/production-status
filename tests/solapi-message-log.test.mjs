@@ -697,3 +697,30 @@ test('자동 문구 건수는 메시지 일부 조회 및 그룹 결손 대기 �
   assert.equal(partial.body.partial, true);
   assert.equal(partial.body.auto_template_counts[21].partial, true);
 });
+
+test('같은 번호·문구·승인 템플릿도 별도 등록 ID의 두 발송은 각각 한 건으로 집계한다', async () => {
+  const templateId = 'KA01TP-same';
+  const groupIds = ['GREG11111111', 'GREG22222222'];
+  const messages = groupIds.map(groupId => msg({ groupId, type: 'ATA', kakaoOptions: { templateId } }));
+  const rows = groupIds.map((groupId, i) => autoRow(15 + i, JSON.stringify([groupId])));
+  const groups = groupIds.map(id => SLIM(id, { count: { total: 1, sentTotal: 1, sentSuccess: 1 } }));
+  const db = { async execute({ sql }) { return { rows: sql.includes('FROM sms_auto_sends') ? rows : [] }; } };
+  const { response } = await call({ view: 'messages' }, { messages, db, fetchOpts: { groups } });
+  assert.equal(response.body.template_counts[templateId].success, 2);
+  assert.equal(response.body.auto_template_counts[15].success, 1);
+  assert.equal(response.body.auto_template_counts[16].success, 1);
+  assert.equal(response.body.items.length, 2);
+});
+
+test('같은 그룹·번호에 접수된 알림톡 두 건의 대체 문자도 한 건씩만 연결한다', async () => {
+  const groupId = 'GPAIR1111111';
+  const original = () => msg({ groupId, type: 'ATA', statusCode: '3040', kakaoOptions: { templateId: 'KA01TP-pair' } });
+  const fallback = (statusCode) => msg({ groupId, type: 'LMS', replacement: true, statusCode, dateCreated: '2026-11-11T02:00:02.000Z' });
+  const first = original(), second = original();
+  const messages = [first, second, fallback('4000'), fallback('2012')];
+  const groups = [SLIM(groupId, { count: { total: 4, sentTotal: 4, sentSuccess: 1, sentFailed: 3, sentReplacement: 2 } })];
+  const { response } = await call({ view: 'messages' }, { messages, fetchOpts: { groups } });
+  assert.deepEqual(response.body.counts.all, { total: 2, success: 1, failed: 1, pending: 0, replaced: 2 });
+  assert.deepEqual(new Set(response.body.items.map(m => m.original_message_id)), new Set([first.messageId, second.messageId]));
+  assert.deepEqual(response.body.group_map[groupId].final_counts, response.body.counts.all);
+});

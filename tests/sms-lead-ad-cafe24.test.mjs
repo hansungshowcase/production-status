@@ -7,7 +7,7 @@ import { _resetCafe24SchemaForTest } from '../api/_lib/cafe24.js';
 import { _resetLeadSchemaForTest, insertLead } from '../api/_lib/smsLeads.js';
 import * as T from '../api/_lib/smsTextTemplates.js';
 import { _resetEventSchemaForTest, eventPhoneHash, eventToggleOn, loadEventTemplate, runEventSend } from '../api/_lib/smsEventSend.js';
-import { _resetAutoSchemaForTest, autoStatus, phoneHash } from '../api/_lib/smsAutoSend.js';
+import { _resetAutoSchemaForTest, autoStatus, dailyAdBlockers, phoneHash } from '../api/_lib/smsAutoSend.js';
 import * as M from '../src/components/smsconsole/smsTextTemplateFormModel.js';
 
 process.env.POSTGRES_URL = 'postgres://user:fake-test-password@host.example/db'; // 암호화 키 파생용 가짜 값
@@ -426,4 +426,44 @@ test('11. autoStatus: loadTemplate 이 auto_lead_source 를 읽어 카페24 전�
   const st = await autoStatus(db, { id: 27, nowMs: NOW, env: { ...ENV, ...AT_ENV } });
   assert.equal(st.status, 200);
   assert.equal(st.body.today_targets, 1);
+});
+
+test('소개 혜택을 두 번 등록하면 같은 날 먼저 발송한 다른 등록이 가입 안내를 막지 않는다', async (t) => {
+  // 당일 제외 쿼리는 메모리 DB에서 실행한다. 같은 번호의 여러 행도 실제 SQL로 구별한다.
+  const { DatabaseSync } = await import('node:sqlite');
+  const local = new DatabaseSync(':memory:');
+  t.after(() => local.close());
+  local.exec(`
+    CREATE TABLE sms_text_templates (id INTEGER PRIMARY KEY, auto_enabled INT, auto_msg_type TEXT,
+      auto_audience TEXT, auto_chain TEXT, auto_ata_template TEXT, body TEXT, image TEXT, images TEXT, updated_at INT);
+    CREATE TABLE sms_auto_sends (template_id INT, kst_date TEXT, phone_hash TEXT, status TEXT, kind TEXT, created_at INT);
+  `);
+  const add = local.prepare("INSERT INTO sms_text_templates VALUES (?, ?, 'ad', 'customer', NULL, NULL, ?, NULL, ?, 10)");
+  add.run(4, 1, AD_BODY, '[]');
+  add.run(33, 1, AD_BODY, '[]');
+  add.run(40, 1, AD_BODY + ' 다른 문구', '[]');
+  add.run(41, 1, AD_BODY, '["다른 사진"]');
+  add.run(42, 0, AD_BODY, '[]');
+  const db = fakeDb();
+  const execute = db.execute.bind(db);
+  db.execute = query => query.sql.includes('SELECT DISTINCT phone_hash FROM sms_auto_sends WHERE kst_date')
+    ? { rows: local.prepare(query.sql).all(...query.args) } : execute(query);
+  const insert = local.prepare('INSERT INTO sms_auto_sends VALUES (?, ?, ?, ?, ?, ?)');
+  const cases = [[4], [33], [40], [41], [42], [4, 'uncertain'], [4, 'claimed'], [4, 'sent', 'catchup'],
+    [4, 'sent', null, 1], [4], [4]];
+  const phones = cases.map((_, i) => '0101234' + String(1000 + i));
+  const hashes = phones.map(n => phoneHash(n));
+  for (const [i, [id, status = 'sent', kind = null, at = 20]] of cases.entries()) {
+    insert.run(id, TODAY, hashes[i], status, kind, at);
+    await lead(db, 'contact-' + i, phones[i], NOW - HOUR);
+  }
+  insert.run(40, TODAY, hashes[9], 'sent', null, 20);
+  db.state.optouts.push(hashes[10]);
+  assert.deepEqual(new Set(await dailyAdBlockers(db, TODAY, 33)), new Set(hashes.slice(1, 10)));
+  const p = fakeProvider();
+  const template = adTpl({ id: 33 });
+  assert.equal((await go(db, p, template)).sent, 1);
+  assert.deepEqual(p.calls.each[0].messages.map(m => m.to), [phones[0]]);
+  assert.equal((await go(db, p, template)).claimed, 0);
+  assert.equal(p.calls.each.length, 1);
 });
