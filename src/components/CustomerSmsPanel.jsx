@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import TodayDelivery from './smsconsole/TodayDelivery.jsx';
+import { useDailyHistoryRefresh } from './smsconsole/useDailyHistoryRefresh.js';
 import { fetchCustomerNotifications, fetchCustomerReviews } from '../api/customerNotifications';
 import { notificationPageNumbers } from '../pages/smsHistoryFilters';
 import {
@@ -57,12 +59,14 @@ function LoadState({ status, empty, error, onRetry, onPrevDay }) {
   return null;
 }
 
-export default function CustomerSmsPanel({ onOpenLog } = {}) {
+export default function CustomerSmsPanel({ active = true, dayLog, onOpenLog } = {}) {
   const [tab, setTab] = useState('history');
   const [date, setDate] = useState(todayInKst);
   const [kind, setKind] = useState('');
   const [historyPage, setHistoryPage] = useState(1);
-  const [history, setHistory] = useState({ status: 'loading', items: [], counts: EMPTY_CUSTOMER_COUNTS, pagination: EMPTY_PAGINATION, kinds: [], reviewSync: { state: 'not_requested', notice: '', checked_at: null } });
+  const [loadedHistory, setHistory] = useState({ status: 'loading', items: [], counts: EMPTY_CUSTOMER_COUNTS, pagination: EMPTY_PAGINATION, kinds: [], reviewSync: { state: 'not_requested', notice: '', checked_at: null } });
+  const history = loadedHistory.status === 'ready' && loadedHistory.date !== date
+    ? { ...loadedHistory, status: 'loading', items: [] } : loadedHistory;
   const [expandedId, setExpandedId] = useState(null);
   const [campaign, setCampaign] = useState('');
   const [reviewPage, setReviewPage] = useState(1);
@@ -71,13 +75,13 @@ export default function CustomerSmsPanel({ onOpenLog } = {}) {
   const historyRequest = useRef(0);
   const reviewRequest = useRef(0);
 
-  const loadHistory = useCallback(async () => {
+  const loadHistory = useCallback(async (background = false) => {
     const requestId = ++historyRequest.current;
-    setHistory(current => ({ ...current, status: 'loading' }));
+    if (background !== true) setHistory(current => ({ ...current, status: 'loading' }));
     try {
       const data = await fetchCustomerNotifications({ date, kind, page: historyPage });
       if (requestId !== historyRequest.current) return;
-      setHistory({ status: 'ready', items: Array.isArray(data?.items) ? data.items : [], counts: { ...EMPTY_CUSTOMER_COUNTS, ...data?.counts, delivery: { ...EMPTY_CUSTOMER_COUNTS.delivery, ...data?.counts?.delivery } }, pagination: { ...EMPTY_PAGINATION, ...data?.pagination }, kinds: Array.isArray(data?.kinds) ? data.kinds : [], reviewSync: { state: 'not_requested', notice: '', checked_at: null, ...data?.review_sync } });
+      setHistory({ date, status: 'ready', items: Array.isArray(data?.items) ? data.items : [], counts: { ...EMPTY_CUSTOMER_COUNTS, ...data?.counts, delivery: { ...EMPTY_CUSTOMER_COUNTS.delivery, ...data?.counts?.delivery } }, pagination: { ...EMPTY_PAGINATION, ...data?.pagination }, kinds: Array.isArray(data?.kinds) ? data.kinds : [], reviewSync: { state: 'not_requested', notice: '', checked_at: null, ...data?.review_sync } });
     } catch {
       if (requestId === historyRequest.current) setHistory(current => ({ ...current, status: 'error' }));
     }
@@ -96,7 +100,11 @@ export default function CustomerSmsPanel({ onOpenLog } = {}) {
     }
   }, [campaign, reviewPage]);
 
-  useEffect(() => { loadHistory(); }, [loadHistory]);
+  useDailyHistoryRefresh(active && tab === 'history', date, loadHistory, next => {
+    setDate(next);
+    setHistoryPage(1);
+    setExpandedId(null);
+  });
   useEffect(() => { if (tab === 'reviews') loadReviews(); }, [loadReviews, tab]);
 
   const reviewCampaign = useMemo(() => reviews.campaigns.find(item => item.id === campaign) || reviews.campaigns[0], [campaign, reviews.campaigns]);
@@ -135,6 +143,12 @@ export default function CustomerSmsPanel({ onOpenLog } = {}) {
       </div>
 
       <div id="customer-sms-history" role="tabpanel" hidden={tab !== 'history'}>
+        {onOpenLog && (
+          <button type="button" className="sms-audience-log" onClick={() => onOpenLog(date || today)}>
+            <span>고객 쏠라피 전체 내역 →</span>
+            {date === today && <TodayDelivery log={dayLog} audience="customer" compact />}
+          </button>
+        )}
         <div className="customer-sms-filters">
           <label>
             <span>날짜</span>
@@ -157,11 +171,11 @@ export default function CustomerSmsPanel({ onOpenLog } = {}) {
           </label>
           <label><span>안내 유형</span><select aria-label="안내 유형" value={kind} onChange={event => { setKind(event.target.value); setHistoryPage(1); setExpandedId(null); }}><option value="">전체 유형</option>{history.kinds.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
           <button type="button" disabled={date === todayInKst() && !kind} onClick={() => { setDate(todayInKst()); setKind(''); setHistoryPage(1); setExpandedId(null); }}>조건 초기화</button>
-          {onOpenLog && <button type="button" onClick={() => onOpenLog(date || today)}>고객 쏠라피 전체 내역</button>}
         </div>
         {history.status === 'ready' && history.reviewSync.notice && <p className={`customer-sms-sync-notice is-${history.reviewSync.state}`} role="status"><span>{String(history.reviewSync.notice).replace(/\bSOLAPI\b/g, '쏠라피')}</span>{history.reviewSync.checked_at && <time dateTime={history.reviewSync.checked_at}>확인 {formatCustomerSmsTime(history.reviewSync.checked_at)}</time>}</p>}
-        {history.status === 'ready' && <div className="customer-sms-summary" aria-label="표시 범위 고객 발송 요약">
-          <div><span>조회 기록</span><strong>{history.counts.total}</strong></div><div className="is-success"><span>수신 완료</span><strong>{history.counts.delivery.received}</strong></div><div className="is-failed"><span>전달 실패</span><strong>{history.counts.delivery.failed}</strong></div><div><span>미발송·미확정</span><strong>{history.counts.delivery.pending + history.counts.delivery.unknown + history.counts.delivery.not_sent + history.counts.delivery.uncertain}</strong></div>
+        {history.status === 'ready' && <div className="customer-sms-summary">
+          주문·진행 및 기존 리뷰 기록 {history.counts.total}건
+          {history.counts.delivery.not_sent > 0 && <span> · 미발송 {history.counts.delivery.not_sent}건</span>}
         </div>}
         <LoadState
           status={history.status}

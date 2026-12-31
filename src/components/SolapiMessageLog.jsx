@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useDailyHistoryRefresh } from './smsconsole/useDailyHistoryRefresh.js';
 import { fetchSolapiMessages } from '../api/solapiMessages';
 import SolapiGroupTable from './solapi/SolapiGroupTable';
 import SolapiMessageTable from './solapi/SolapiMessageTable';
@@ -230,6 +231,7 @@ function FilterChip({ chip, value, options, onApply, onClear }) {
 }
 
 export default function SolapiMessageLog({
+  active = true,
   audience: audienceProp,
   channel: channelProp,
   onAudienceChange,
@@ -303,10 +305,8 @@ export default function SolapiMessageLog({
     }
   }, [date, audience, channel, view, page, pageSize, filters, requestKey]);
 
-  useEffect(() => {
-    setSelected(null);
-    load();
-  }, [load]);
+  useEffect(() => { setSelected(null); }, [active, load]);
+  useDailyHistoryRefresh(active, date, load, changeDate, preset?.key);
 
   const counts = data?.counts || {};
   const groupCounts = data?.group_counts || {};
@@ -453,6 +453,7 @@ export default function SolapiMessageLog({
         </p>
         {data?.partial ? <p className="solapi-log-notice__warn">조회 한도 또는 정보 부족으로 하루 최대 1,500건까지만 표시합니다(일부 누락).</p> : null}
         {notConfigured ? <p className="solapi-log-notice__warn">쏠라피 키가 설정되지 않아 조회할 수 없습니다.</p> : null}
+        {data?.delivery_incomplete ? <p className="solapi-log-notice__warn">발송 요청과 건별 내역이 일치하지 않아 확인된 메시지만 집계했습니다.</p> : null}
         {data?.groups_partial ? <p className="solapi-log-notice__warn">쏠라피 요청 목록을 일부만 불러왔습니다. 요청 정보가 없는 경우 확인된 메시지 기준으로 표시합니다.</p> : null}
         {view === 'groups' ? <p>접수·발송 건수는 요청 전체의 시도 횟수입니다. 최종 결과는 선택한 구분과 채널에서 원본과 대체 문자를 한 건으로 셉니다.</p> : <p>채널은 최종 발송 수단 기준입니다. 대체 발송은 메시지 종류 검색에서 원본과 대체 종류로 모두 찾을 수 있습니다.</p>}
       </div>

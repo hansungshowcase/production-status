@@ -1,14 +1,15 @@
 import { useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
+import { getKstToday } from '../utils/dateUtils.js';
 import { fetchSolapiMessages } from '../api/solapiMessages.js';
 import TodayDelivery from './smsconsole/TodayDelivery.jsx';
 import { fetchNotificationOverview } from '../api/notificationOverview';
+import { CATALOG_KINDS } from '../../shared/smsTemplateKinds.js';
 import { SmsConsoleJumpContext } from './smsconsole/smsConsoleJump.js';
 import {
   notificationChannelBadge,
   notificationChannelPresentation,
   notificationLogMessagePresentation,
   notificationOverviewCategory,
-  notificationRecentLabelPresentation,
   notificationStatusPresentation,
   notificationTextPresentation,
 } from './notificationOverviewPresentation';
@@ -30,22 +31,6 @@ function formatDateTime(value) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? '기록 없음' : KST_DATE_TIME.format(date);
 }
-function recentSummary(recent, days) {
-  if (recent?.state === 'unavailable') return '최근 처리 결과를 불러올 수 없음';
-  const counts = recent?.counts || {};
-  if (!counts.total) return `한국시간 최근 ${days}일 기록 없음`;
-  const parts = [
-    `총 ${counts.total}건`,
-    `수신 확인 ${counts.received || 0}건`,
-    `발송 요청 완료 ${counts.accepted || 0}건`,
-  ];
-  if (counts.processing) parts.push(`전달 확인 중 ${counts.processing}건`);
-  if (counts.failed) parts.push(`실패 ${counts.failed}건`);
-  if (counts.dry_run) parts.push(`시험 ${counts.dry_run}건`);
-  if (counts.other) parts.push(`상태 확인 필요 ${counts.other}건`);
-  return `한국시간 최근 ${days}일 · ${parts.join(' · ')}`;
-}
-
 function notificationCatalogWarning(catalogStatus) {
   const state = catalogStatus?.state;
   if (state === 'partial') return '일부 자동 알림 종류를 불러오지 못했습니다.';
@@ -73,7 +58,7 @@ function ExampleMessage({ exampleMessage }) {
   );
 }
 
-function OverviewItem({ item, days, dayLog, expanded, onToggle, onJump = null, shortPhones = false }) {
+function OverviewItem({ item, dayLog, expanded, onToggle, onJump = null, shortPhones = false }) {
   const detailsId = `notification-overview-details-${item.id}`;
   const state = notificationStatusPresentation(item);
   // 직원 발송 관리에서는 번호를 끝 4자리만: 이시아 부장 (4237)
@@ -82,9 +67,8 @@ function OverviewItem({ item, days, dayLog, expanded, onToggle, onJump = null, s
     : notificationTextPresentation(value));
   const rawChannel = notificationChannelPresentation(item.configuration?.channel);
   const chBadge = notificationChannelBadge(item.configuration?.channel);
-  const recentTotal = item.recent?.state === 'unavailable' ? null : Number(item.recent?.counts?.total || 0);
   const isConsoleAuto = item.console_template_id != null;
-  const hasRecentCount = !isConsoleAuto && item.id !== 'console_disabled_recent';
+  const isCatalogRule = Object.hasOwn(CATALOG_KINDS, item.id);
   const triggerText = item.trigger ? text(item.trigger) : '';
   return (
     <article
@@ -107,10 +91,9 @@ function OverviewItem({ item, days, dayLog, expanded, onToggle, onJump = null, s
               {state.label}
             </span>
             {isConsoleAuto && <TodayDelivery log={dayLog} autoId={item.console_template_id} compact />}
-            {hasRecentCount && (
-              <span className={`notification-overview-meta-chip${recentTotal === null ? '' : recentTotal > 0 ? ' is-active' : ' is-zero'}`}>
-                {recentTotal === null ? `${days}일 확인 불가` : `${days}일 ${recentTotal}건 기록`}
-              </span>
+            {!isConsoleAuto && isCatalogRule && <TodayDelivery log={dayLog} catalogKey={item.id} compact />}
+            {!isConsoleAuto && !isCatalogRule && item.id !== 'console_disabled_recent' && (
+              <span className="notification-overview-meta-chip">오늘 발송 결과 확인 불가</span>
             )}
           </div>
         </div>
@@ -146,18 +129,9 @@ function OverviewItem({ item, days, dayLog, expanded, onToggle, onJump = null, s
         <div className="notification-overview-details" id={detailsId}>
           <dl>
             <div><dt>언제 보내나</dt><dd>{text(item.trigger)}</dd></div>
-            {hasRecentCount && <div><dt>최근 결과</dt><dd>{recentSummary(item.recent, days)}</dd></div>}
             <div><dt>발송 시간</dt><dd>{text(item.timing)}</dd></div>
             <div><dt>보내는 방법</dt><dd>{rawChannel}</dd></div>
             <div><dt>확인 시각</dt><dd>{formatDateTime(item.checked_at)}</dd></div>
-            {item.recent?.latest && (
-              <div>
-                <dt>마지막 기록</dt>
-                <dd>
-                  {`${notificationRecentLabelPresentation(item.recent.latest.label)}${item.recent.latest.channel ? ` · ${notificationChannelPresentation(item.recent.latest.channel)}` : ''} · ${formatDateTime(item.recent.latest.occurred_at)}`}
-                </dd>
-              </div>
-            )}
           </dl>
           <ExampleMessage exampleMessage={item.example_message} />
           {onJump && (
@@ -208,7 +182,7 @@ function matchesOverviewQuery(item, normalizedQuery, shortPhones) {
   return haystack.includes(normalizedQuery) || (Boolean(qNoSpace) && haystack.replace(/\s+/g, '').includes(qNoSpace));
 }
 
-export default function NotificationOverview({ group: onlyGroup = null, active = true } = {}) {
+export default function NotificationOverview({ group: onlyGroup = null, active = true, onLogChange } = {}) {
   const onJump = useContext(SmsConsoleJumpContext);
   const copy = GROUP_COPY[onlyGroup] || null;
   const titleId = useId();
@@ -219,51 +193,53 @@ export default function NotificationOverview({ group: onlyGroup = null, active =
   const [query, setQuery] = useState('');
   const [onlyPaused, setOnlyPaused] = useState(false);
   const [channelFilter, setChannelFilter] = useState('all');
-  const requestIdRef = useRef(0);
+  const [dayLog, setDayLog] = useState();
+  useEffect(() => { onLogChange?.(dayLog); }, [dayLog, onLogChange]);
+  const inFlightRef = useRef(null);
 
-  const loadOverview = useCallback(async (fresh = false) => {
-    const requestId = requestIdRef.current + 1;
-    requestIdRef.current = requestId;
-    setStatus('loading');
-    try {
-      const data = await fetchNotificationOverview({ fresh: Boolean(fresh) });
-      if (requestId !== requestIdRef.current) return;
-      setOverview(data);
+  const loadOverview = useCallback(async (foreground = false) => {
+    if (inFlightRef.current) return;
+    const request = {};
+    inFlightRef.current = request;
+    if (foreground) {
+      setStatus('loading');
+      setDayLog(undefined);
+    }
+    const [overviewResult, logResult] = await Promise.allSettled([
+      fetchNotificationOverview({ fresh: true }),
+      fetchSolapiMessages({ view: 'groups', page_size: 20 }),
+    ]);
+    if (inFlightRef.current !== request) return;
+    inFlightRef.current = null;
+    setDayLog(logResult.status === 'fulfilled' ? (logResult.value ?? null) : null);
+    if (overviewResult.status === 'fulfilled' && Array.isArray(overviewResult.value?.groups)) {
+      setOverview(overviewResult.value);
       setStatus('ready');
-    } catch {
-      if (requestId !== requestIdRef.current) return;
+    } else {
       setStatus('error');
     }
   }, []);
 
+  const today = getKstToday();
   useEffect(() => {
-    loadOverview(false);
-  }, [loadOverview]);
-
-  const [dayLog, setDayLog] = useState();
-  useEffect(() => {
-    if (!active || onlyGroup === 'internal') return undefined;
-    let cancelled = false;
-    let loading = false;
-    const refresh = async () => {
-      if (document.hidden || loading) return;
-      loading = true;
-      const data = await fetchSolapiMessages({ view: 'groups', page_size: 20 }).catch(() => null);
-      if (!cancelled) setDayLog(data);
-      loading = false;
+    if (!active) return undefined;
+    const refresh = (foreground = false) => {
+      if (!document.hidden) loadOverview(foreground);
     };
-    setDayLog(undefined);
-    refresh();
-    const timer = setInterval(refresh, 120000);
-    document.addEventListener('visibilitychange', refresh);
+    refresh(true);
+    const timer = setInterval(() => refresh(), 120000);
+    const midnight = Date.parse(today + 'T00:00:00+09:00') + 86400000;
+    const reset = setTimeout(() => setDayLog(undefined), Math.max(0, midnight - Date.now()) + 50);
+    const onVisibilityChange = () => refresh(true);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
-      cancelled = true;
+      inFlightRef.current = null;
       clearInterval(timer);
-      document.removeEventListener('visibilitychange', refresh);
+      clearTimeout(reset);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [active, onlyGroup]);
+  }, [active, loadOverview, today]);
 
-  const days = Number(overview?.recent_period?.days) || 7;
   const allGroups = overview?.groups || [];
   const groups = copy ? allGroups.filter(group => group.id === onlyGroup) : allGroups;
   const customerCount = allGroups.find(group => group.id === 'customer')?.items?.length || 0;
@@ -314,7 +290,7 @@ export default function NotificationOverview({ group: onlyGroup = null, active =
       {/* 직원 발송 관리는 미니멀하게: 안내 문구 없음(2026-11-11 사장님 "이부분 직원 문자관리에서 빼줘") */}
       {onlyGroup !== 'internal' && (
         <p className="notification-overview__notice">
-          발송 요청 완료는 문자 서비스에 요청이 접수됐다는 뜻이며, 실제 수신 여부와는 다릅니다.
+          자동 발송 설정과 오늘 쏠라피 발송 결과를 함께 확인합니다.
         </p>
       )}
 
@@ -482,7 +458,6 @@ export default function NotificationOverview({ group: onlyGroup = null, active =
                               <OverviewItem
                                 key={item.id}
                                 item={item}
-                                days={days}
                                 dayLog={dayLog}
                                 shortPhones={onlyGroup === 'internal'}
                                 onJump={onJump}

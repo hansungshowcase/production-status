@@ -27,8 +27,8 @@ test('사이드바 메뉴(템플릿 기본·보내기·발송 내역·고객/직
   assert.match(pageSource, /<SolapiMessageLog[\s>]/);
   assert.match(pageSource, /<CustomerSmsPanel\b[^>]*\bonOpenLog=/);
   // 고객 메뉴: 고객 자동 문자 등록 현황(고객 대상만) + 발송 내역, 직원 메뉴: 직원 대상만
-  assert.match(pageSource, /id="sms-history-audience-panel-customer"[\s\S]*<NotificationOverview group="customer" active=\{state\.menu === 'customer' && customerPanel === 'overview'\} \/>[\s\S]*<CustomerSmsPanel\b[^>]*\bonOpenLog=/);
-  assert.match(pageSource, /id="sms-history-audience-panel-employee"[\s\S]*<NotificationOverview group="internal" \/>/);
+  assert.match(pageSource, /id="sms-history-audience-panel-customer"[\s\S]*<NotificationOverview group="customer" active=\{state\.menu === 'customer'\} onLogChange=\{setCustomerLog\} \/>[\s\S]*<CustomerSmsPanel\b[^>]*\bonOpenLog=/);
+  assert.match(pageSource, /id="sms-history-audience-panel-employee"[\s\S]*<NotificationOverview group="internal" active=\{state\.menu === 'staff'\} onLogChange=\{setStaffLog\} \/>/);
   assert.doesNotMatch(pageSource, /<NotificationOverview\s*\/>/);
   // 직원 발송내역은 미니멀 패널(이름 버튼 + 그날 문자, 2026-11-11 장부 25)
   assert.match(pageSource, /id="sms-history-audience-panel-employee"[\s\S]*<StaffSmsPanel active=/);
@@ -67,6 +67,8 @@ test('고객 이력은 한국시간 오늘을 기본값과 초기화값으로 �
   assert.match(panelSource, /제작현황 주문·진행 알림 이력/);
   assert.match(panelSource, /onOpenLog\(date \|\| today\)/);
   assert.match(panelSource, /고객 쏠라피 전체 내역/);
+  assert.match(panelSource, /date === today && <TodayDelivery log=\{dayLog\} audience="customer" compact/);
+  assert.doesNotMatch(panelSource, /history\.counts\.delivery\.received/);
   assert.match(panelSource, /history\.status === 'ready' && <div className="customer-sms-summary"/);
   assert.match(panelSource, /현재 페이지 \{cat\.items\.length\}건/);
   assert.match(panelSource, /role="status"/);

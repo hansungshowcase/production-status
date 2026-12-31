@@ -133,7 +133,7 @@ function fakeDb({ template = {}, orders = [], optouts = [], beforeInsert } = {})
         const ISO = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(.[0-9]+)?Z$/;
         const rows = (state.processes || []).filter(p => p.step_name === step && p[col] && ISO.test(p[col]) && p[col] >= from && p[col] < to)
           .map(p => ({ p, o: state.orders.find(x => x.id === p.order_id) })).filter(x => x.o && x.o.status !== 'cancelled')
-          .map(x => ({ id: x.o.id, phone: x.o.phone, client_name: x.o.client_name, target_at: x.p[col], [col]: x.p[col] }));
+          .map(x => ({ id: x.o.id, phone: x.o.phone, client_name: x.o.client_name, delivery_address: x.o.delivery_address, target_at: x.p[col], [col]: x.p[col] }));
         return { rows };
       }
       if (t.startsWith('INSERT INTO sms_event_sends') && t.includes('make_migrated')) {
@@ -764,4 +764,28 @@ test('findTargets region=seoul_gyeonggi: 날짜 기준 3갈래 모두 서울·�
     const empty = mk();
     assert.deepEqual((await findTargets(empty, { nowMs: NOW, days: 2, startDate: '2026-10-01', kind, step, region: '' })).map(t => t.orderId), [1, 2, 3]);
   }
+});
+
+test('서울·경기 공정 안내의 미발송 이유는 당일 기준 공정만 보고, 이전 기발송과 연락처 누락을 지역 제외로 오인하지 않는다', async () => {
+  const template = { auto_kind: 'process_completed_plus_days', auto_days: 1, auto_step: '용접작업',
+    auto_chain: { region: 'seoul_gyeonggi', plain: true }, auto_repeat: 1, auto_send_time: '10:00' };
+  const db = fakeDb({ template, orders: [
+    { id: 1, phone: '01011110001', delivery_address: '경기 용인시' },
+    { id: 2, phone: '01011110002', delivery_address: '동교로' },
+    { id: 3, phone: '01011110003', delivery_address: '충남 태안군' },
+  ] });
+  db.state.processes = [1, 2, 3].map(id => ({ order_id: id, step_name: '용접작업', completed_at: id === 1 ? '2026-11-18T01:00:00Z' : '2026-11-19T01:00:00Z' }));
+  db.state.sends.push({ template_id: 7, order_id: 1, phone_hash: phoneHash('01011110001'), round: 1, status: 'sent', kst_date: '2026-11-19' });
+  const check = async () => (await autoStatus(db, { id: 7, nowMs: NOW, env: ENV })).body;
+  const first = await check();
+  assert.equal(first.today_targets, 0);
+  assert.deepEqual(first.region_miss, { date: '2026-11-20', basis: '2026-11-19' });
+  assert.doesNotMatch(JSON.stringify(first), /동교로|용인시|태안군|0101111/);
+  db.state.orders[1].delivery_address = '서울 마포구';
+  assert.equal((await check()).today_targets, 1);
+  db.state.orders[1].phone = '';
+  assert.equal((await check()).region_miss, undefined);
+  db.state.processes.length = 1;
+  assert.equal((await check()).region_miss, undefined);
+  assert.equal(db.state.sends.length, 1);
 });

@@ -19,7 +19,7 @@ const overviewSource = readFileSync(new URL('../api/_lib/notificationOverview.js
 
 test('자동 알림 현황은 기존 직원 발송내역 위에 독립 컴포넌트로 표시된다', () => {
   assert.match(pageSource, /import NotificationOverview/);
-  assert.match(pageSource, /<NotificationOverview group="internal" \/>[\s\S]*<StaffSmsPanel active=/);
+  assert.match(pageSource, /<NotificationOverview group="internal"[^>]*\/>[\s\S]*<StaffSmsPanel active=/);
   assert.match(staffSource, /직원 생산·분체 알림 이력/);
   assert.match(componentSource, /data-notification-overview/);
   assert.match(overviewSource, /label: '고객 알림'/);
@@ -34,6 +34,14 @@ test('현황 조회 상태와 재시도는 기존 발송내역 요청과 분리�
   assert.match(componentSource, /현황 다시 불러오기/);
   assert.match(componentSource, /아래 직원 발송 내역은 계속 확인/);
   assert.doesNotMatch(pageSource, /fetchNotificationOverview/);
+  assert.match(componentSource, /if \(inFlightRef\.current\) return;/);
+  assert.match(componentSource, /Promise\.allSettled\(\[\s*fetchNotificationOverview\(\{ fresh: true \}\),\s*fetchSolapiMessages/);
+  assert.match(componentSource, /overviewResult\.status === 'fulfilled' && Array\.isArray\(overviewResult\.value\?\.groups\)/);
+  assert.match(componentSource, /if \(!active\) return undefined;/);
+  assert.match(componentSource, /if \(!document\.hidden\) loadOverview\(foreground\)/);
+  assert.match(componentSource, /refresh\(true\);\s*const timer = setInterval\(\(\) => refresh\(\), 120000\)/);
+  assert.match(componentSource, /document\.addEventListener\('visibilitychange', onVisibilityChange\)/);
+  assert.match(componentSource, /document\.removeEventListener\('visibilitychange', onVisibilityChange\)/);
 });
 
 test('규칙 상세는 키보드 버튼 의미와 상태 연결을 제공한다', () => {
@@ -65,20 +73,19 @@ test('현황은 요약과 고객·사내 그룹 탭을 고정하고 선택 그�
   assert.match(componentCss, /\.notification-overview-scroll\s*\{[\s\S]*overflow-y:\s*auto/);
 });
 
-test('규칙 기본 행은 전체 대상을 보이고 조건과 최근 결과는 하나의 상세에 보존한다', () => {
+test('규칙 기본 행은 설정과 오늘 실제 결과를 보이고 상세는 조건을 보존한다', () => {
   assert.match(componentSource, /<dt>받는 사람<\/dt>/);
   assert.match(componentSource, /자세히 보기/);
   assert.match(componentSource, /<dt>언제 보내나<\/dt>/);
-  assert.match(componentSource, /<dt>최근 결과<\/dt>/);
-  assert.doesNotMatch(componentSource, /프로그램 처리/);
-  assert.match(componentSource, /!isConsoleAuto && item\.id/);
+  assert.doesNotMatch(componentSource, /최근 결과|최근 처리|최근 \$\{days\}일|프로그램 처리|마지막 기록|recentSummary|item\.recent\b/);
   assert.match(componentSource, /<TodayDelivery log=\{dayLog\} autoId=\{item\.console_template_id\} compact \/>/);
-  assert.match(componentSource, /recentTotal === null \? `\$\{days\}일 확인 불가`/);
-  assert.match(componentSource, /item\.id !== 'console_disabled_recent'/);
+  assert.match(componentSource, /Object\.hasOwn\(CATALOG_KINDS, item\.id\)/);
+  assert.match(componentSource, /!isConsoleAuto && isCatalogRule && <TodayDelivery log=\{dayLog\} catalogKey=\{item\.id\} compact \/>/);
+  assert.match(componentSource, /!isConsoleAuto && !isCatalogRule && item\.id !== 'console_disabled_recent'/);
+  assert.match(componentSource, /오늘 발송 결과 확인 불가/);
   assert.match(componentSource, /<dt>발송 시간<\/dt>/);
   assert.match(componentSource, /<dt>보내는 방법<\/dt>/);
   assert.match(componentSource, /<dt>확인 시각<\/dt>/);
-  assert.match(componentSource, /<dt>마지막 기록<\/dt>/);
   assert.doesNotMatch(componentSource, /이 상태로 표시한 이유|notificationReasonPresentation/);
   assert.match(componentCss, /@media \(max-width: 480px\)/);
   assert.match(componentCss, /overflow-wrap:\s*anywhere/);

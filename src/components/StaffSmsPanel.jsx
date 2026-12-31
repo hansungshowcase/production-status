@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import TodayDelivery from './smsconsole/TodayDelivery.jsx';
+import { useDailyHistoryRefresh } from './smsconsole/useDailyHistoryRefresh.js';
 import { fetchInternalNotifications } from '../api/internalNotifications';
 import { formatProcessCompletionTime, getKstToday } from '../utils/dateUtils';
 import { phoneTail, recipientWithPhoneTail } from '../utils/phoneTail';
@@ -32,16 +34,20 @@ function sentOrder(left, right) {
   return safeLeft - safeRight || (Number(left?.id) || 0) - (Number(right?.id) || 0);
 }
 
-// 성공·확인 중은 아무 표시도 하지 않고, 실패·시험 기록만 작은 점 + 짧은 글자(실패·시험)로 알린다.
+// 수신 완료는 기본 행으로, 실패·시험·미확정은 짧은 상태 표시로 구분한다.
 function problemOf(item) {
   if (item?.status === 'dry_run') return { tone: 'test', short: '시험', label: '시험 기록' };
-  if (item?.status !== 'success' || item?.delivery?.state === 'failed') {
+  const delivery = item?.delivery?.state;
+  if (delivery === 'received') return null;
+  if (item?.status === 'uncertain') return { tone: 'unknown', short: '미확인', label: '발송 결과 미확인' };
+  if (delivery === 'pending') return { tone: 'pending', short: '확인 중', label: item.delivery.label || '전달 확인 중' };
+  if (item?.status === 'failed' || delivery === 'failed') {
     return { tone: 'failed', short: '실패', label: item?.delivery?.label || '발송 요청 실패' };
   }
-  return null;
+  return { tone: 'unknown', short: '미확인', label: item?.delivery?.label || '전달 미확인' };
 }
 
-export default function StaffSmsPanel({ active = true, onOpenLog }) {
+export default function StaffSmsPanel({ active = true, dayLog, onOpenLog }) {
   const today = getKstToday();
   const [date, setDate] = useState(today);
   const [selected, setSelected] = useState('');
@@ -53,10 +59,10 @@ export default function StaffSmsPanel({ active = true, onOpenLog }) {
   const [expandedId, setExpandedId] = useState(null);
   const requestIdRef = useRef(0);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (background = false) => {
     const requestId = requestIdRef.current + 1;
     requestIdRef.current = requestId;
-    setStatus('loading');
+    if (background !== true) setStatus('loading');
     try {
       const data = await fetchInternalNotifications({ view: 'day', date });
       if (requestId !== requestIdRef.current) return;
@@ -70,9 +76,7 @@ export default function StaffSmsPanel({ active = true, onOpenLog }) {
     }
   }, [date]);
 
-  useEffect(() => {
-    if (active) load();
-  }, [active, load]);
+  useDailyHistoryRefresh(active, date, load, next => changeDate(next));
 
   // 등록된 직원은 그날 0건이어도 모두 보이고, 명단 밖 이름으로 간 문자가 있으면 버튼을 덧붙인다.
   const people = useMemo(() => {
@@ -111,6 +115,8 @@ export default function StaffSmsPanel({ active = true, onOpenLog }) {
     [byPerson, selectedCat],
   );
   const selectedPerson = people.find(person => person.name === selected);
+  const countText = count => status !== 'ready' ? '-' : truncated ? (count > 0 ? `${count}+` : '–') : count;
+  const countTitle = truncated ? '일부 조회된 기록 수 (시험·실패 포함)' : '조회 기록 수 (시험·실패 포함)';
 
   const choose = name => {
     setSelected(name);
@@ -119,6 +125,7 @@ export default function StaffSmsPanel({ active = true, onOpenLog }) {
   };
   const changeDate = value => {
     if (!value) return;
+    if (date !== value) setStatus('loading');
     setDate(value);
     setSelectedCat('');
     setExpandedId(null);
@@ -158,19 +165,27 @@ export default function StaffSmsPanel({ active = true, onOpenLog }) {
             오늘
           </button>
         </div>
-        {onOpenLog && <button type="button" className="staff-sms__open-log" onClick={() => onOpenLog(date)}>직원 쏠라피 전체 내역</button>}
+        {onOpenLog && (
+          <button type="button" className="staff-sms__open-log sms-audience-log" onClick={() => onOpenLog(date)}>
+            <span>직원 쏠라피 전체 내역 →</span>
+            {date === today && <TodayDelivery log={dayLog} audience="staff" compact />}
+          </button>
+        )}
       </div>
 
-      <div className="staff-sms__people" role="group" aria-label="받는 사람">
+      {status === 'ready' && truncated && (
+        <p className="staff-sms__note" role="status">먼저 저장된 기록 300건만 표시합니다. 아래 숫자는 일부 조회 결과입니다.</p>
+      )}
+      <div className="staff-sms__people" role="group" aria-label="받는 사람" title={countTitle}>
         <button type="button" aria-pressed={selected === ''} onClick={() => choose('')}>
           <span>전체보기</span>
-          <span className="staff-sms__count">{status === 'ready' ? items.length : '-'}</span>
+          <span className="staff-sms__count">{countText(items.length)}</span>
         </button>
         {people.map(person => (
           <button
             type="button"
             key={person.name}
-            className={status === 'ready' && person.count === 0 ? 'is-empty' : undefined}
+            className={status === 'ready' && !truncated && person.count === 0 ? 'is-empty' : undefined}
             aria-pressed={selected === person.name}
             onClick={() => choose(person.name)}
           >
@@ -179,7 +194,7 @@ export default function StaffSmsPanel({ active = true, onOpenLog }) {
               <span>{person.name}</span>
               {person.tail && <span>({person.tail})</span>}
             </span>
-            <span className="staff-sms__count">{status === 'ready' ? person.count : '-'}</span>
+            <span className="staff-sms__count">{countText(person.count)}</span>
           </button>
         ))}
       </div>
@@ -192,7 +207,7 @@ export default function StaffSmsPanel({ active = true, onOpenLog }) {
             aria-pressed={selectedCat === ''}
             onClick={() => { setSelectedCat(''); setExpandedId(null); }}
           >
-            전체 {byPerson.length}
+            전체 {countText(byPerson.length)}
           </button>
           {categories.map(cat => (
             <button
@@ -202,7 +217,7 @@ export default function StaffSmsPanel({ active = true, onOpenLog }) {
               aria-pressed={selectedCat === cat.key}
               onClick={() => { setSelectedCat(selectedCat === cat.key ? '' : cat.key); setExpandedId(null); }}
             >
-              {cat.label} {cat.count}
+              {cat.label} {countText(cat.count)}
             </button>
           ))}
         </div>
@@ -226,9 +241,11 @@ export default function StaffSmsPanel({ active = true, onOpenLog }) {
         {status === 'ready' && shown.length === 0 && (
           <div className="sms-history-state" role="status">
             <strong>
-              {selected
-                ? `이 날 ${recipientWithPhoneTail(selected, selectedPerson?.tail)}님에게 보낸 문자가 없습니다.`
-                : '이 날 보낸 직원 문자가 없습니다.'}
+              {truncated
+                ? '조회된 300건에서 조건에 맞는 기록이 없습니다.'
+                : selected
+                  ? `이 날 ${recipientWithPhoneTail(selected, selectedPerson?.tail)}님에 관한 조회 기록이 없습니다.`
+                  : '이 날 조건에 맞는 직원 알림 기록이 없습니다.'}
             </strong>
             {selectedCat ? (
               <button type="button" className="staff-sms__empty-btn" onClick={() => { setSelectedCat(''); setExpandedId(null); }}>
@@ -240,10 +257,6 @@ export default function StaffSmsPanel({ active = true, onOpenLog }) {
               </button>
             ) : null}
           </div>
-        )}
-
-        {status === 'ready' && truncated && (
-          <p className="staff-sms__note" role="status">이 날 기록이 많아 먼저 보낸 300건만 보여 줍니다.</p>
         )}
 
         {status === 'ready' && shown.length > 0 && (
@@ -265,7 +278,7 @@ export default function StaffSmsPanel({ active = true, onOpenLog }) {
                       {!selected && <strong>{recipientWithPhoneTail(item.recipient_name, item.phone)}</strong>}
                       {problem && (
                         <span className={`staff-sms__flag staff-sms__flag--${problem.tone}`} title={problem.label}>
-                          <span className={`staff-sms__dot staff-sms__dot--${problem.tone}`} aria-hidden="true" />
+                          {['failed', 'test'].includes(problem.tone) && <span className={`staff-sms__dot staff-sms__dot--${problem.tone}`} aria-hidden="true" />}
                           {problem.short}
                         </span>
                       )}

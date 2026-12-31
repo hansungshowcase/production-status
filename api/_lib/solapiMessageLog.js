@@ -306,6 +306,8 @@ export function countCatalogDeliveries(items, rows) {
   }
   for (const row of rows) {
     const key = catalogKey(row.milestone);
+    // 주문에 수신번호가 없어 요청 전 제외된 경우만 안내하고 실제 발송 합계에는 넣지 않는다.
+    if (key && row.status === 'skipped' && row.missing_phone === true) countsFor(key).missing_phone = true;
     if (!key || !['success', 'failed', 'uncertain'].includes(row.status)) continue;
     const id = key + '/' + String(row.provider_msgid || '').trim();
     if (!matched.has(id) && !matched.has(id + '/' + maskCustomerPhone(row.to_phone))) countsFor(key).partial = true;

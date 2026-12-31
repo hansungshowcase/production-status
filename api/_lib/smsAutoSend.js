@@ -142,14 +142,14 @@ async function loadTemplate(db, id) {
 
 // 대상 조회: orders 읽기 전용 SELECT 1개. 기준일(출고 완료일 또는 주문 등록일)로부터 days 일이 된 날부터 3일 전 기준일분까지, 시작일 이후 기준일분만.
 // kind: 'ship_plus_days'(status shipped 의 ship_date, 기본) | 'order_plus_days'(order_date, 상태 조건 없음)
-export async function findTargets(db, { nowMs, days, startDate, kind = AUTO_KIND, step = '', region = '' }) {
+export async function findTargets(db, { nowMs, days, startDate, kind = AUTO_KIND, step = '', region = '', regionCheck }) {
   const regionOnly = region === 'seoul_gyeonggi'; // 배송 주소 서울·경기만(2026-12-14 2차): 없으면 SQL·결과 불변. 주소는 거르는 데만 쓰고 targets 에 싣지 않는다
   const today = kstDate(nowMs);
   const upper = addDays(today, -days);
   let lower = addDays(upper, -CATCH_UP_DAYS);
   if (startDate && startDate > lower) lower = startDate;
   if (lower > upper) return [];
-  if (isProcessPlusKind(kind)) return processDateTargets(db, { step, column: kind === AUTO_KIND_PROCESS_COMPLETED ? 'completed_at' : 'started_at', lower, upper, region });
+  if (isProcessPlusKind(kind)) return processDateTargets(db, { step, column: kind === AUTO_KIND_PROCESS_COMPLETED ? 'completed_at' : 'started_at', lower, upper, region, regionCheck });
   const out = await db.execute({
     sql: kind === 'order_plus_days'
       ? `SELECT id, phone, client_name, LEFT(order_date, 10) AS ship_day${regionOnly ? ', delivery_address' : ''} FROM orders
@@ -175,7 +175,7 @@ export async function findTargets(db, { nowMs, days, startDate, kind = AUTO_KIND
 // 공정 시작·완료 후 N일: 기준일 = 공정(step) started_at 또는 completed_at(UTC ISO)의 KST 날짜. 취소 주문·전화 없음(TARGET_RE) 제외.
 // 날짜 칸은 TEXT(UTC ISO)라 ISO 형식만 보고, KST 날짜 경계는 아래에서 JS 로 정확히 거른다.
 const ISO_RE = '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.0-9]*Z$'; // SQL 안에 ? 를 쓰지 않는다(db.js 가 ? 를 모두 자리표시자로 바꾼다)
-async function processDateTargets(db, { step, column, lower, upper, region = '' }) {
+async function processDateTargets(db, { step, column, lower, upper, region = '', regionCheck }) {
   const regionOnly = region === 'seoul_gyeonggi';
   if (!STEPS.includes(step)) return [];
   const col = column === 'completed_at' ? 'completed_at' : 'started_at';
@@ -194,7 +194,15 @@ async function processDateTargets(db, { step, column, lower, upper, region = '' 
     if (!Number.isFinite(targetMs)) continue;
     const day = kstDate(targetMs);
     if (day < lower || day > upper) continue;
-    if (regionOnly && !isSeoulGyeonggiAddress(row.delivery_address)) continue;
+    if (regionOnly) {
+      const inRegion = isSeoulGyeonggiAddress(row.delivery_address);
+      // 조회용으로 이번 기준일의 판정 여부만 남긴다. 과거 재시도 대상이나 주소 원문은 포함하지 않는다.
+      if (regionCheck && day === upper && out.rows.length < TARGET_LIMIT) {
+        regionCheck.hasOrders = true;
+        if (inRegion) regionCheck.matched = true;
+      }
+      if (!inRegion) continue;
+    }
     const phone = digits(row.phone);
     if (!TARGET_RE.test(phone) || seen.has(phone)) continue;
     seen.add(phone);
@@ -246,7 +254,7 @@ export async function recordAutoOptouts(db, phones = []) {
 // 수신거부·이미 보낸(선점한) 번호·주문(회차별)·오늘 이미 나간 번호를 뺀 오늘 대상. 모든 회차를 한 목록으로 합친다.
 // 회차 r(1..repeat)의 예정일 = 기준일 + days + (r−1)×interval. r≥2 는 같은 문구·같은 번호의 r−1 이 'sent' 일 때만.
 // 번호당 1건(낮은 회차 우선), 결과는 예정일이 오래된 순. auto_send_from 전이면 대상 없음.
-async function eligibleTargets(db, template, { nowMs, startDate }) {
+async function eligibleTargets(db, template, { nowMs, startDate, regionCheck }) {
   const today = kstDate(nowMs);
   if (template.auto_send_from && today < template.auto_send_from) return [];
   const kind = template.auto_kind || AUTO_KIND;
@@ -266,7 +274,7 @@ async function eligibleTargets(db, template, { nowMs, startDate }) {
   for (let round = 1; round <= repeat; round += 1) {
     if (round > 1 && !sentRounds.has(round - 1)) continue; // 앞 회차가 나간 적이 없으면 이 회차는 조회하지 않는다
     const shift = (round - 1) * interval;
-    for (const t of await findTargets(db, { nowMs, days: template.auto_days + shift, startDate, kind, step: template.auto_step, region: template.auto_chain?.region })) {
+    for (const t of await findTargets(db, { nowMs, days: template.auto_days + shift, startDate, kind, step: template.auto_step, region: template.auto_chain?.region, regionCheck: round === 1 ? regionCheck : undefined })) {
       raw.push({ ...t, round, due: addDays(t.shipDate, template.auto_days + shift) });
     }
   }
@@ -740,13 +748,22 @@ export async function autoStatus(db, { id, nowMs = Date.now(), env = process.env
   const failed7 = Number(rows7.find(row => row.status === 'failed')?.n) || 0;
   const sentToday = Number(rows7.find(row => row.status === 'sent')?.today_n) || 0;
   let todayTargets = 0;
+  const regionCheck = {};
   if (isAutoKind(template.auto_kind) && daysOk(template)) {
     const startDate = template.auto_start_date || addDays(today, -template.auto_days);
-    todayTargets = (await eligibleTargets(db, template, { nowMs, startDate })).length;
+    todayTargets = (await eligibleTargets(db, template, { nowMs, startDate, regionCheck })).length;
   }
   const reason = !isAutoKind(template.auto_kind) ? 'no_auto' : (isProcessPlusKind(template.auto_kind) && !STEPS.includes(template.auto_step) ? 'no_step' : adCheckOf(template));
+  const vendor = getSendProvider();
+  const from = digits(template.auto_chain?.from) || digits(env.SMS_SENDER);
+  const backoff = Date.parse(template.auto_ata_fail_at) > nowMs;
   return reply(200, withEffective({
-    enabled: template.auto_enabled && autoSettings(env).on, no_provider: !getSendProvider() || !hasSolapiCredentials(), ata_backoff: false, failed_7d: failed7, auto_skip_reason: template.auto_skip_reason || '', cron_last_run: await cronLastRun(db), days: template.auto_days, start_date: template.auto_start_date || '',
+    enabled: template.auto_enabled && autoSettings(env).on,
+    no_provider: !vendor || typeof vendor.sendEach !== 'function' || !from || !hasSolapiCredentials(),
+    ata_backoff: backoff, sms_backoff: backoff,
+    ...(template.auto_repeat === 1 && regionCheck.hasOrders && !regionCheck.matched && !todayTargets && !sentToday
+      ? { region_miss: { date: today, basis: addDays(today, -template.auto_days) } } : {}),
+    failed_7d: failed7, auto_skip_reason: template.auto_skip_reason || '', cron_last_run: await cronLastRun(db), days: template.auto_days, start_date: template.auto_start_date || '',
     today_targets: todayTargets, sent_today: sentToday, sent_7d: sent7, sent_total: count('sent'), failed_total: count('failed'), uncertain_total: count('uncertain') + count('claimed'),
     last_sent_date: sums.find(row => row.status === 'sent')?.last || '', enable_blocked_reason: reason,
     ...(template.auto_kind === AUTO_KIND && template.auto_catchup_at && template.auto_catchup_paused ? { catchup_paused: true, catchup_error: template.auto_catchup_error } : {}),

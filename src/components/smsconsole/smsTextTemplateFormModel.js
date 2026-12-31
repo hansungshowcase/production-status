@@ -697,14 +697,29 @@ export const autoConfirmLine = (out, photos = 0) => out?.bms ? bmsConfirmLine(ou
   `예상 비용 ${won(out?.cost)}`,
 );
 
-// 시험 발송 결과 한 줄 (통별 결과 results 가 있으면 성공 통 수)
+// 시험 발송은 제공사 접수까지만 확인한다. 실제 전달 결과는 발송 내역에서 확인한다.
 export function testResultText(out) {
+  const followUp = '전달 결과는 발송 내역에서 확인해 주세요.';
+  if (out?.ok === false) return '시험 발송 요청에 실패했습니다.';
   const parts = Array.isArray(out?.part_status) ? out.part_status : out?.results;
-  if (Array.isArray(parts)) {
-    const ok = parts.filter((part) => part === true || part === 'sent' || part?.ok === true).length;
-    return `${parts.length}통 중 ${ok}통 발송했습니다.`;
+  if (Array.isArray(parts) && parts.length) {
+    const accepted = parts.filter(part => part === true || part === 'sent' || part?.ok === true).length;
+    const failed = parts.filter(part => part === false || part === 'failed').length;
+    const skipped = parts.filter(part => part === 'skipped').length;
+    const unknown = parts.length - accepted - failed - skipped;
+    return joinDot(
+      accepted ? `시험 발송 접수 ${accepted}통` : '',
+      failed ? `접수 실패 ${failed}통` : '',
+      unknown ? `접수 미확인 ${unknown}통` : '',
+      skipped ? `미발송 ${skipped}통` : '',
+      accepted || unknown ? followUp : '',
+    );
   }
-  return out?.ok === false ? '발송하지 못했습니다.' : '발송했습니다.';
+  if (out?.status === 'sent') return `시험 발송 접수 완료. ${followUp}`;
+  if (out?.status === 'partial') return `일부 통만 접수되었습니다. ${followUp}`;
+  if (out?.status === 'failed' || out?.status === 'rejected') return '시험 발송 접수에 실패했습니다.';
+  if (out?.status === 'sending') return `시험 발송 접수 처리 중입니다. ${followUp}`;
+  return `시험 발송 접수 결과를 확인하지 못했습니다. ${followUp}`;
 }
 
 // 시험 받는 번호: 숫자만 남겨 01 로 시작하는 10~11자리

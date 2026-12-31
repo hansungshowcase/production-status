@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   autoConditionLine, autoVariables, autoConfirmLine, buildSaveBody, ensureAutoSection, imageUrlsFromItem, myTextSection,
-  formInitialFromItem, normalizeDays, testPhoneDigits, toggleRejectText, validateTextForm,
+  formInitialFromItem, normalizeDays, testPhoneDigits, testResultText, toggleRejectText, validateTextForm,
 } from '../src/components/smsconsole/smsTextTemplateFormModel.js';
 
 test('저장 요청: 사진은 images 배열(최대 3), auto 는 일수 1~365', () => {
@@ -27,12 +27,25 @@ test('카드 글: 조건 한 줄·켜기 거절 이유·확인 줄', () => {
   assert.equal(autoConfirmLine({ targets: 3, parts: 2, cost: 1500 }), '오늘 대상 3명 · 1명당 2통 · 예상 비용 1,500원');
 });
 
+test('시험 발송은 제공사 접수 결과·미확인·미발송을 구분하고 중복 응답을 성공으로 단정하지 않는다', () => {
+  assert.equal(testResultText({ ok: true, status: 'sent', part_status: ['sent'] }), '시험 발송 접수 1통 · 전달 결과는 발송 내역에서 확인해 주세요.');
+  assert.equal(testResultText({ ok: true, status: 'partial', part_status: ['sent', 'failed', 'skipped'] }), '시험 발송 접수 1통 · 접수 실패 1통 · 미발송 1통 · 전달 결과는 발송 내역에서 확인해 주세요.');
+  assert.match(testResultText({ ok: true, status: 'uncertain', part_status: ['uncertain', 'skipped'] }), /접수 미확인 1통 · 미발송 1통/);
+  const duplicate = status => testResultText({ ok: true, duplicate: true, status, parts: 1 });
+  assert.match(duplicate('failed'), /접수에 실패/);
+  assert.match(duplicate('sending'), /접수 처리 중/);
+  assert.match(duplicate('uncertain'), /접수 결과를 확인하지 못했습니다/);
+  assert.match(duplicate('partial'), /일부 통만 접수/);
+  assert.match(duplicate('sent'), /접수 완료.*전달 결과는 발송 내역에서/);
+  assert.match(testResultText({ ok: true }), /접수 결과를 확인하지 못했습니다/);
+});
+
 test('문자 목록·상세는 오늘 실적만 표시하고 수동 문구는 집계하지 않는다', async () => {
   const { readFileSync } = await import('node:fs');
   const source = readFileSync(new URL('../src/components/smsconsole/SmsTemplateList.jsx', import.meta.url), 'utf8');
   assert.match(source, /onLogChange=\{setDayLog\}/);
   for (const compact of [' compact', '']) {
-    assert.ok(source.includes(`entry.autoKind ? <TodayDelivery log={dayLog} autoId={entry.id}${compact} /> : null`));
+    assert.ok(source.includes(`entry.autoKind ? <TodayDelivery log={dayLog} autoId={entry.id}${compact || ' autoStatus={st}'} /> : null`));
     assert.ok(source.includes(`<TodayDelivery log={dayLog} catalogKey={item.id}${compact} />`));
   }
   assert.doesNotMatch(source, /today_targets|sent_today|sent_7d|sent_total|uncertain_total|last_sent_date|최근 7일/);

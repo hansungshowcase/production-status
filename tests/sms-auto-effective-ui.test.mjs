@@ -17,7 +17,8 @@ test('autoEffective: 막힘 사유별 한 건씩과 우선순위', () => {
   assert.equal(autoEffective({ ...on, enable_blocked_reason: 'zzz_unknown' }).text, '켜짐(막힘: 설정 확인 필요)');
   assert.equal(autoEffective({ ...on, auto_skip_reason: 'weekend' }).text, '켜짐(막힘: weekend)');
   assert.equal(autoEffective({ ...on, ata_backoff: true }).text, '켜짐(막힘: 알림톡 연속 실패로 잠시 쉼)');
-  assert.equal(autoEffective({ ...on, failed_7d: 5, sent_7d: 2 }).text, '켜짐(막힘: 최근 7일 실패가 성공보다 많음)');
+  assert.equal(autoEffective({ ...on, failed_7d: 5, sent_7d: 2 }).tone, 'on', '과거 실패 비율만으로 현재 발송이 막혔다고 표시하지 않는다');
+  assert.equal(autoEffective({ ...on, ata_backoff: true, sms_backoff: true }).text, '켜짐(막힘: 문자 발송 재시도 대기 중)');
   assert.equal(autoEffective({ ...on, failed_7d: 2, sent_7d: 2 }).tone, 'on');
   assert.equal(autoEffective({ ...on, no_provider: true, ata_backoff: true }).text, '켜짐(막힘: 발송 업체 설정 없음)');
   assert.equal(autoEffective({ ...on, ata_backoff: true }).blocked, true);

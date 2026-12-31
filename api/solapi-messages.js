@@ -136,8 +136,9 @@ function countAutoTemplates(items, links, groups, partial) {
 
 // 요청 통계에는 대체 전 실패와 대체 시도가 모두 들어간다.
 // 원시 접수 건수는 검색·상세에 남기고, 최종 결과는 같은 날짜의 건별 메시지를 확인할 수 있을 때만 표시한다.
-function attachGroupResults(groups, everything, visible, partial) {
+function attachGroupResults(groups, everything, visible, partial, cancelledGroupIds) {
   const byId = new Map();
+  const incompleteGroups = new Set();
   for (const item of everything) {
     if (!item.group_id) continue;
     if (!byId.has(item.group_id)) byId.set(item.group_id, []);
@@ -150,7 +151,20 @@ function attachGroupResults(groups, everything, visible, partial) {
     const complete = !partial && items.length > 0 && (group.inferred || attempts === group.total);
     group.final_counts = complete ? countItems(items).all : null;
     if (scope && complete) group.scoped_final_counts = countItems(items.filter(item => scope.has(item))).all;
+    if (group.inferred || (items.length > 0 && attempts === group.total)) continue;
+    const status = String(group.status || '').toUpperCase();
+    const lastLog = group.last_log?.message || '';
+    const cancelled = cancelledGroupIds.has(group.group_id) || ['CANCELED', 'CANCELLED'].includes(status)
+      || (!/실패|거절|오류|fail|error|reject/i.test(lastLog)
+        && /예약.{0,12}취소|취소.{0,12}예약|(?:cancel\w*.*(?:schedule|reservation)|(?:schedule|reservation).*cancel\w*)/i.test(lastLog));
+    const unsent = !group.sent_at && !group.success && !group.replacement && !items.some(item => item.status === 'success');
+    // 발송 전 예약·취소 또는 비어 있는 요청은 실제 발송 결과의 누락 근거가 아니다.
+    if (unsent && (cancelled || status === 'SCHEDULED' || status === 'PENDING')) continue;
+    if (items.length > 0 || group.sent_total > 0 || group.success > 0 || group.failed > 0 || group.pending > 0 || group.replacement > 0) {
+      incompleteGroups.add(group.group_id);
+    }
   }
+  return incompleteGroups;
 }
 
 const queryValue = value => (Array.isArray(value) ? value[0] : value);
@@ -228,7 +242,7 @@ export async function handleSolapiMessages(req, res, { db, fetchImpl, rateLimitC
   const requestedPage = Number.parseInt(queryValue(q.page), 10);
   const page = Number.isFinite(requestedPage) ? requestedPage : 1;
 
-  const base = { date, configured: true, partial: false, groups_partial: false, checked_at: new Date(now).toISOString() };
+  const base = { date, configured: true, partial: false, groups_partial: false, delivery_incomplete: false, checked_at: new Date(now).toISOString() };
   if (!hasSolapiCredentials()) {
     return res.json({
       ...base, configured: false, channel, matrix: buildMatrix([]), hourly: buildHourly([]),
@@ -252,7 +266,8 @@ export async function handleSolapiMessages(req, res, { db, fetchImpl, rateLimitC
     [solapi, { rows }, groupResult, manualRes, autoRes] = await Promise.all([
       fetchSolapiDay(date, { fetchImpl, nowMs: now }).catch(error => { throw Object.assign(new Error('Solapi lookup failed'), { cause: error }); }),
       database.execute({
-        sql: `SELECT milestone, recipient_name, order_id, message_subject, provider_msgid, to_phone, status
+        sql: `SELECT milestone, recipient_name, order_id, message_subject, provider_msgid, to_phone, status,
+                     (status = 'skipped' AND error = 'no_phone') AS missing_phone
                 FROM notification_log
                WHERE (created_at AT TIME ZONE 'Asia/Seoul')::date = ?::date`,
         args: [date],
@@ -261,7 +276,7 @@ export async function handleSolapiMessages(req, res, { db, fetchImpl, rateLimitC
       fetchSolapiGroupsDay(date, { fetchImpl, nowMs: now }).catch(() => null),
       // '보내기' 화면 발송·제작현황 자동 발송 그룹 ID 도 함께 병렬 조회(표가 없거나 실패해도 내역은 그대로 나온다)
       database.execute({
-        sql: `SELECT group_id FROM sms_manual_sends
+        sql: `SELECT group_id, status FROM sms_manual_sends
                WHERE group_id IS NOT NULL AND (sent_at AT TIME ZONE 'Asia/Seoul')::date = ?::date`,
         args: [date],
       }).catch(() => null),
@@ -283,6 +298,7 @@ export async function handleSolapiMessages(req, res, { db, fetchImpl, rateLimitC
   const slimGroups = groupResult?.groups || null;
   const groupSources = new Map((slimGroups || []).filter(g => g.groupId).map(g => [g.groupId, groupSource(g.appId)]));
   const manualGroupIds = manualRes ? new Set((manualRes.rows || []).map(row => String(row.group_id))) : null;
+  const cancelledGroupIds = new Set((manualRes?.rows || []).filter(row => row.status === 'cancelled').map(row => String(row.group_id)));
   const autoLinks = indexAutoGroups(autoRes?.rows, date);
   const programGroupIds = autoLinks?.programGroupIds || null;
   const failedGroupIds = new Set((slimGroups || []).filter(g => g.groupId && String(g.status).toUpperCase() === 'FAILED' && g.count?.sentTotal === 0).map(g => g.groupId)); // 그룹이 FAILED 이고 나간 건수가 0이면 그 그룹 메시지는 실패로 센다
@@ -299,8 +315,15 @@ export async function handleSolapiMessages(req, res, { db, fetchImpl, rateLimitC
   const inferredGroups = buildGroups(everything.filter(item => !providerIds.has(item.group_id)));
   let allGroups = [...providerGroups, ...inferredGroups]
     .sort((a, b) => Date.parse(b.created_at || '') - Date.parse(a.created_at || ''));
-  attachGroupResults(allGroups, everything, byAudience, solapi.partial);
+  const incompleteGroups = attachGroupResults(allGroups, everything, byAudience, solapi.partial, cancelledGroupIds);
   const autoTemplateCounts = countAutoTemplates(everything, autoLinks, allGroups, solapi.partial);
+  const templateCounts = countTemplates(everything);
+  const catalogCounts = countCatalogDeliveries(everything, rows || []);
+  for (const item of everything) {
+    if (!incompleteGroups.has(item.group_id)) continue;
+    if (Object.hasOwn(templateCounts, item.template_id)) templateCounts[item.template_id].partial = true;
+    if (Object.hasOwn(catalogCounts, item.catalog_key)) catalogCounts[item.catalog_key].partial = true;
+  }
   const scopedAudiences = new Map();
   if (channel !== 'all') {
     for (const item of all) {
@@ -345,9 +368,11 @@ export async function handleSolapiMessages(req, res, { db, fetchImpl, rateLimitC
   return res.json({
     ...base, checked_at: solapi.checked_at || base.checked_at,
     partial: solapi.partial, groups_partial: !slimGroups || groupResult.partial === true || inferredGroups.length > 0,
+    groups_lookup_partial: !slimGroups || groupResult.partial === true,
+    delivery_incomplete: incompleteGroups.size > 0,
     channel, matrix, hourly,
-    counts, template_counts: countTemplates(everything), auto_template_counts: autoTemplateCounts,
-    catalog_counts: countCatalogDeliveries(everything, rows || []), filtered_counts: filteredCounts,
+    counts, template_counts: templateCounts, auto_template_counts: autoTemplateCounts,
+    catalog_counts: catalogCounts, filtered_counts: filteredCounts,
     group_counts, types, senders, pagination,
     items: view === 'groups' ? [] : pageRows,
     groups: view === 'groups' ? pageRows : [],

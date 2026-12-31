@@ -30,6 +30,8 @@ export default function SmsHistoryPage() {
   const audience = lastAudienceRef.current;
   const [activePanel, setActivePanel] = useState('history');
   const [customerPanel, setCustomerPanel] = useState('history');
+  const [customerLog, setCustomerLog] = useState();
+  const [staffLog, setStaffLog] = useState();
 
   // 템플릿 메뉴의 문자·알림톡 화면은 처음 열 때 한 번만 그리고, 오갈 때는 숨기기만 한다(재조회 방지)
   const [tplSeen, setTplSeen] = useState({ sms: false, kakao: false });
@@ -121,6 +123,7 @@ export default function SmsHistoryPage() {
             hidden={state.menu !== 'log'}
           >
             <SolapiMessageLog
+              active={state.menu === 'log'}
               audience={state.aud}
               channel={state.ch}
               onAudienceChange={aud => patchState({ aud })}
@@ -205,7 +208,7 @@ export default function SmsHistoryPage() {
                 role="tabpanel"
                 aria-labelledby="sms-history-customer-tab-overview"
               >
-                <NotificationOverview group="customer" active={state.menu === 'customer' && customerPanel === 'overview'} />
+                <NotificationOverview group="customer" active={state.menu === 'customer'} onLogChange={setCustomerLog} />
               </section>
               <section
                 className={`sms-history-workspace-panel sms-history-workspace-panel--history ${customerPanel === 'history' ? 'is-active' : ''}`}
@@ -213,7 +216,7 @@ export default function SmsHistoryPage() {
                 role="tabpanel"
                 aria-labelledby="sms-history-customer-tab-history"
               >
-                <CustomerSmsPanel onOpenLog={date => openHistory({ aud: 'customer' }, date)} />
+                <CustomerSmsPanel active={state.menu === 'customer'} dayLog={customerLog} onOpenLog={date => openHistory({ aud: 'customer' }, date)} />
               </section>
             </div>
           </div>
@@ -256,7 +259,7 @@ export default function SmsHistoryPage() {
             aria-labelledby="sms-history-tab-overview"
             data-sms-panel="overview"
           >
-            <NotificationOverview group="internal" />
+            <NotificationOverview group="internal" active={state.menu === 'staff'} onLogChange={setStaffLog} />
           </section>
 
           <section
@@ -266,7 +269,7 @@ export default function SmsHistoryPage() {
             aria-labelledby="sms-history-tab-history"
             data-sms-panel="history"
           >
-            <StaffSmsPanel active={state.menu === 'staff'} onOpenLog={date => openHistory({ aud: 'staff' }, date)} />
+            <StaffSmsPanel active={state.menu === 'staff'} dayLog={staffLog} onOpenLog={date => openHistory({ aud: 'staff' }, date)} />
           </section>
         </div>
         </div>

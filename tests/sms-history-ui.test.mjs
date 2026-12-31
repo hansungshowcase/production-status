@@ -27,6 +27,7 @@ test('직원 문자 발송내역에는 안내 문구·요약 칸·선택칸·쪽
   assert.match(staffSource, /직원 생산·분체 알림 이력/);
   assert.match(staffSource, /onOpenLog\(date\)/);
   assert.match(staffSource, /직원 쏠라피 전체 내역/);
+  assert.match(staffSource, /date === today && <TodayDelivery log=\{dayLog\} audience="staff" compact/);
   assert.doesNotMatch(both, /실제 수신 여부와는 다릅니다/);
   for (const label of ['조회 기록', '발송 요청 완료', '요청 실패', '수신 완료', '전달 실패', '확인 중·미확인']) {
     assert.doesNotMatch(both, new RegExp(`<span>${label}</span>`));
@@ -58,7 +59,7 @@ test('등록된 직원 이름 (끝 4자리) 버튼과 전체보기로 그날 문
   assert.match(staffSource, /if \(known\.has\(item\.recipient_name\)\) continue;/);
 });
 
-test('발송 본문은 접근 가능한 펼침 버튼으로 확인하고 실패·시험만 작은 점으로 알린다', () => {
+test('발송 본문은 펼침 버튼으로 확인하고 실패·시험·미확정 상태는 짧은 표시로 구분한다', () => {
   assert.match(staffSource, /aria-expanded=/);
   assert.match(staffSource, /aria-controls=/);
   assert.match(staffSource, /내용 저장 전 기록/);
@@ -69,10 +70,22 @@ test('발송 본문은 접근 가능한 펼침 버튼으로 확인하고 실패�
   assert.match(staffSource, /className=\{`staff-sms__dot staff-sms__dot--\$\{problem\.tone\}`\}/);
   assert.match(staffSource, /if \(item\?\.status === 'dry_run'\) return \{ tone: 'test', short: '시험', label: '시험 기록' \}/);
   assert.match(staffSource, /return \{ tone: 'failed', short: '실패',/);
+  assert.match(staffSource, /if \(delivery === 'received'\) return null;/);
+  assert.match(staffSource, /if \(delivery === 'pending'\) return \{ tone: 'pending', short: '확인 중',/);
+  assert.match(staffSource, /return \{ tone: 'unknown', short: '미확인',/);
+  assert.match(staffSource, /\['failed', 'test'\]\.includes\(problem\.tone\)/);
   assert.match(staffSource, /\{problem\.short\}/);
   // 명단 밖 이름을 골라 둔 채 날짜를 바꾸면 전체보기로
   assert.match(staffSource, /if \(selected && !recipients\.some\(person => person\.name === selected\)\) setSelected\(''\);/);
   assert.match(staffCss, /@media \(max-width: 480px\)[\s\S]*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/);
+});
+
+test('직원 기록 일부 조회 시 건수는 하한이며 0건이라고 단정하지 않는다', () => {
+  assert.match(staffSource, /truncated \? \(count > 0 \? `\$\{count\}\+` : '–'\) : count/);
+  assert.match(staffSource, /먼저 저장된 기록 300건만 표시합니다/);
+  assert.match(staffSource, /조회된 300건에서 조건에 맞는 기록이 없습니다/);
+  assert.match(staffSource, /!truncated && person\.count === 0/);
+  assert.match(staffSource, /조회 기록 수 \(시험·실패 포함\)/);
 });
 
 test('발송내역 스타일은 공통 토큰과 모바일·태블릿·데스크톱 폭을 지원한다', () => {

@@ -1003,7 +1003,7 @@ function renderConditionBoard(summary, isMineAuto, todayDelivery = null, onClone
           </div>
 
           <div className="stl-detail-split">
-            {renderConditionBoard(summary, Boolean(entry.autoKind), entry.autoKind ? <TodayDelivery log={dayLog} autoId={entry.id} /> : null, () => cloneMine(entry))}
+            {renderConditionBoard(summary, Boolean(entry.autoKind), entry.autoKind ? <TodayDelivery log={dayLog} autoId={entry.id} autoStatus={st} /> : null, () => cloneMine(entry))}
             <div className={`stl-preview-stage${hasMedia ? ' has-media' : ''}`}>
               {msgCard}
               {mediaCard}

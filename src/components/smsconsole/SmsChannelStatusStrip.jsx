@@ -107,7 +107,7 @@ export default function SmsChannelStatusStrip({
   const logConfigured = day?.configured !== false;
   const balance = balanceState(overview.data?.balance);
   const band = overview.error ? '' : healthBandText(overview.data?.solapi_health);
-  const logIncomplete = Boolean(log.data?.partial || log.data?.stale || (log.data?.groups_partial && summary.pending));
+  const logIncomplete = Boolean(day?.partial || day?.stale || day?.delivery_incomplete || (day?.groups_lookup_partial ?? day?.groups_partial) || (day?.groups_partial && summary.pending));
   const otherCount = Math.max(0, summary.total - summary.customerTotal - summary.staffTotal);
   const onCount = Number(autoStats?.on) || 0;
   const totalCount = Number(autoStats?.total) || 0;
@@ -116,6 +116,9 @@ export default function SmsChannelStatusStrip({
   const actionableIssues = [
     ...(!log.error && summary.failed > 0 && onOpenLog
       ? [{ key: 'today-failed', tone: 'danger', label: '오늘 발송 실패', count: summary.failed, onClick: () => onOpenLog({ aud: 'all', ch: chKey, status: 'failed' }) }]
+      : []),
+    ...(!log.error && summary.pending > 0 && onOpenLog
+      ? [{ key: 'today-pending', tone: 'warn', label: '오늘 발송 결과 대기', count: summary.pending, onClick: () => onOpenLog({ aud: 'all', ch: chKey, status: 'pending' }) }]
       : []),
     ...(Array.isArray(issues) ? issues.filter((item) => item && Number(item.count) > 0) : []),
   ];
@@ -170,7 +173,7 @@ export default function SmsChannelStatusStrip({
             aria-label={isKakao ? '오늘 카카오톡 발송 내역 보기' : '오늘 문자 발송 내역 보기'}
           >
             <div className="scss-label-row">
-              <span className="scss-label">{isKakao ? '오늘 카카오톡 발송' : '오늘 문자 발송'}</span>
+              <span className="scss-label">{isKakao ? '오늘 카카오톡 발송' : '오늘 문자 발송'}{logIncomplete && !log.error ? ' · 확인된 내역' : ''}</span>
               {onOpenLog && !log.error ? <span className="scss-more">내역 →</span> : null}
             </div>
             {log.error ? (
@@ -190,7 +193,7 @@ export default function SmsChannelStatusStrip({
                   </span>
                 </div>
                 <p className="scss-sub">고객 {summary.customerTotal}건 · 직원 {summary.staffTotal}건{otherCount > 0 ? ` · 기타 ${otherCount}건` : ''}</p>
-                {logIncomplete ? <p className="scss-warn-text" role="status">{log.data.stale ? '이전 조회 결과' : '일부 조회 결과'}</p> : null}
+                {logIncomplete ? <p className="scss-warn-text" role="status">{day.stale ? '이전 조회 결과' : day.delivery_incomplete ? '발송 요청과 건별 내역이 일치하지 않습니다.' : '일부 조회 결과'}</p> : null}
               </>
             )}
           </button>

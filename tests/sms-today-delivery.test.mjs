@@ -81,3 +81,36 @@ test('출처가 확인되지 않는 외부 문구의 단어 일치만으로 성�
   assert.equal(totals('COMM').success, 1);
   assert.equal(totals('API').partial, true);
 });
+
+test('발송 요청 집계가 불완전하면 누락된 키를 0건으로 확정하지 않는다', () => {
+  for (const id of [{ autoId: 35 }, { templateId: 'T' }, { catalogKey: 'customer_ordered' }]) {
+    assert.equal(read(id, { delivery_incomplete: true }).tone, 'unknown');
+    assert.equal(read(id, { groups_partial: true }).tone, 'unknown');
+  }
+  assert.equal(read({ autoId: 35 }, { groups_partial: true, groups_lookup_partial: false }).text, '오늘 발송 없음');
+  assert.match(read({ autoId: 35 }, { delivery_incomplete: true, auto_template_counts: { 35: row } }).text, /일부 확인/);
+  const entry = { autoId: 35, autoStatus: { effective: true, region_miss: { date: log.date, basis: '2026-12-30' } } };
+  assert.match(read(entry).note, /12\/30.*서울·경기/);
+  assert.match(read(entry, { partial: true }).note, /12\/30.*서울·경기/);
+  assert.equal(read(entry, { auto_template_counts: { 35: row } }).note, '');
+  entry.autoStatus.region_miss.date = '2026-12-30';
+  assert.equal(read(entry).note, undefined);
+});
+
+test('번호가 없어 제외된 주문은 제공사 실패나 실제 발송에 더하지 않는다', () => {
+  const source = { catalogKey: 'customer_ordered' };
+  const skips = [{ milestone: 'ordered', status: 'skipped', missing_phone: true }];
+  const empty = countCatalogDeliveries([], skips);
+  assert.equal(empty.customer_ordered.total, 0);
+  assert.match(read(source, { catalog_counts: empty }).text, /발송 없음.*수신번호/);
+  const mixed = countCatalogDeliveries([{ catalog_key: source.catalogKey, status: 'success' }], skips);
+  assert.equal(read(source, { catalog_counts: mixed }).text, '오늘 1건 발송 성공');
+  assert.match(read(source, { catalog_counts: mixed }).note, /수신번호/);
+});
+
+test('고객·직원 전체 내역은 제한된 주문·생산 기록이 아닌 해당 수신자 전체의 오늘 건별 결과를 쓴다', () => {
+  const counts = { customer: { ...row, total: 48, success: 47, pending: 1 }, staff: { ...row, total: 50, success: 50 } };
+  assert.equal(read({ audience: 'customer' }, { counts }).text, '오늘 성공 47건 · 대기 1건');
+  assert.equal(read({ audience: 'staff' }, { counts }).text, '오늘 50건 발송 성공');
+  assert.equal(read({ audience: 'staff' }, { counts: {} }).tone, 'unknown');
+});

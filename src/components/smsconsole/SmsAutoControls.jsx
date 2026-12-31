@@ -84,10 +84,11 @@ export default function SmsAutoControls({ id, enabled, photos = 0, ata = false, 
               inputMode="tel"
               value={phone}
               maxLength={13}
+              disabled={busy}
               autoComplete="off"
               placeholder="010-1234-5678 (내 번호)"
               aria-label="시험 받을 번호"
-              onChange={(event) => { setPhone(event.target.value); setPreview(null); }}
+              onChange={(event) => { setPhone(event.target.value); setPreview(null); setResult(''); }}
             />
           </label>
           <button type="button" className="ktm-btn ktm-btn--primary" disabled={busy} onClick={test}>{preview ? '발송' : '확인'}</button>

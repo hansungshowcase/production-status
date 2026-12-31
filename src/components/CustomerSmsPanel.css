@@ -224,36 +224,13 @@
 
 /* 초슬림 36px 요약 바 */
 .customer-sms-summary {
-  margin-top: 0;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  border: 0;
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #4e5968;
   border-bottom: 1px solid #eef0f3;
-  border-radius: 0;
-  background: #ffffff;
 }
-
-.customer-sms-summary > div {
-  min-width: 0;
-  min-height: 36px;
-  padding: 6px 12px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-}
-
-.customer-sms-summary > div + div { border-left: 1px solid #eef0f3; }
-.customer-sms-summary span { color: #6b7684; font-size: 12px; font-weight: 600; }
-.customer-sms-summary strong { font-size: 15px; font-weight: 700; line-height: 1; color: #191f28; font-variant-numeric: tabular-nums; }
-.customer-sms-summary .is-success { background: transparent; }
-.customer-sms-summary .is-success strong { color: #15803d; }
-.customer-sms-summary .is-failed { background: transparent; }
-.customer-sms-summary .is-failed strong { color: #d92d20; }
+.customer-sms-summary span { color: #874700; }
 
 .customer-sms-state {
   margin: 14px;
@@ -562,9 +539,6 @@
 
 @media (max-width: 720px) {
   .customer-sms-intro { align-items: flex-start; }
-  .customer-sms-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .customer-sms-summary > div:nth-child(n+3) { border-top: 1px solid #eef0f3; }
-  .customer-sms-summary > div:nth-child(3) { border-left: 0; }
   .customer-sms-campaign dl { grid-template-columns: minmax(0, 1fr); }
 }
 
