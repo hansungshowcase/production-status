@@ -8,6 +8,7 @@ import { uploadWorkOrderImage } from '../api/workOrderImages';
 import { authHeaders, clearToken } from '../utils/authClient';
 import { extractDueDateFromText, getKstToday } from '../utils/dateUtils';
 import { extractBrowserOcrEssentialFields, extractBrowserOcrQuantity } from './browserOcrEssentialFields';
+import { confirmedOcrDeliveryAddress, extractOcrDeliveryAddress, preferDetailedOcrAddress } from './deliveryAddressOcr.js';
 import {
   buildOrderPayload,
   createInitialOrderForm,
@@ -150,7 +151,7 @@ function parseBrowserOcrText(text) {
     order_date: orderDate,
     due_date: dueDate,
     phone: extractPhone(normalized) || extractLabeledValue(normalized, ['연락처', '전화', '휴대폰', '핸드폰', 'Phone', 'Tel', 'Mobile']),
-    delivery_address: extractLabeledValue(normalized, ['납품주소', '주소', '배송주소', 'Address', 'Delivery Address']),
+    delivery_address: extractOcrDeliveryAddress(text),
     freight_payment: extractLabeledValue(normalized, ['운임여부', '운임', '배송비', 'Freight', 'Shipping Fee']),
     balance: extractLabeledValue(normalized, ['잔금여부', '잔금', '미수금', 'Balance']),
     sales_person: essentialFields.sales_person,
@@ -248,7 +249,11 @@ export default function OrderEntryPage() {
     setErrors(newErrors);
     return newErrors;
   }, [form, workOrderImageUrl]);
-  const ocrValidation = getOcrConfirmationValidation(ocrResult?.data);
+  const ocrConfirmData = ocrResult && {
+    ...ocrResult.data,
+    delivery_address: confirmedOcrDeliveryAddress(form.delivery_address, ocrResult.data.delivery_address, ocrResult.deliveryAddressEdited),
+  };
+  const ocrValidation = getOcrConfirmationValidation(ocrConfirmData);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -366,6 +371,7 @@ export default function OrderEntryPage() {
     ocrObjectUrlsRef.current.add(imageUrl);
     let uploadedUrl = null;
     let resizedFile = null;
+    let serverAddress = '';
     let previewCommitted = false;
     const isCurrent = () => mountedRef.current && ocrGenerationRef.current === generation;
     replaceOcrResult(null);
@@ -409,6 +415,7 @@ export default function OrderEntryPage() {
 
       const { data, success, warning } = await res.json();
       if (!isCurrent()) return;
+      serverAddress = data?.delivery_address || '';
       if (success === false) {
         setToast({ visible: true, message: 'AI 인식이 막혀 브라우저 OCR로 다시 인식 중...' });
         const browserData = await runBrowserOcr(resized, (progress) => {
@@ -418,7 +425,7 @@ export default function OrderEntryPage() {
         });
         if (!isCurrent()) return;
         const nextResult = {
-          data: { ...EMPTY_OCR_DATA, ...stripInternalOcrFields(browserData) },
+          data: { ...EMPTY_OCR_DATA, ...stripInternalOcrFields(browserData), delivery_address: preferDetailedOcrAddress(serverAddress, browserData.delivery_address) },
           imageUrl,
           workOrderImageUrl: uploaded.url,
           rawText: browserData.raw_text || '',
@@ -447,7 +454,7 @@ export default function OrderEntryPage() {
           });
           if (!isCurrent()) return;
           const nextResult = {
-            data: { ...EMPTY_OCR_DATA, ...stripInternalOcrFields(browserData) },
+            data: { ...EMPTY_OCR_DATA, ...stripInternalOcrFields(browserData), delivery_address: preferDetailedOcrAddress(serverAddress, browserData.delivery_address) },
             imageUrl,
             workOrderImageUrl: uploadedUrl,
             rawText: browserData.raw_text || '',
@@ -457,7 +464,7 @@ export default function OrderEntryPage() {
           setToast({ visible: true, message: '브라우저 OCR 인식 완료! 결과를 확인해주세요.' });
         } catch (browserErr) {
           if (!isCurrent()) return;
-          replaceOcrResult({ data: { ...EMPTY_OCR_DATA }, imageUrl, workOrderImageUrl: uploadedUrl });
+          replaceOcrResult({ data: { ...EMPTY_OCR_DATA, delivery_address: preferDetailedOcrAddress(serverAddress, '') }, imageUrl, workOrderImageUrl: uploadedUrl });
           previewCommitted = true;
           setToast({
             visible: true,
@@ -546,7 +553,7 @@ export default function OrderEntryPage() {
       order_date: d.order_date || prev.order_date,
       due_date: d.due_date || prev.due_date,
       phone: d.phone || prev.phone,
-      delivery_address: d.delivery_address || prev.delivery_address,
+      delivery_address: confirmedOcrDeliveryAddress(prev.delivery_address, d.delivery_address, ocrResult.deliveryAddressEdited),
       freight_payment: d.freight_payment || prev.freight_payment,
       balance: mergeOcrFormValue(prev.balance, d.balance),
       sales_person: d.sales_person || prev.sales_person,
@@ -568,7 +575,7 @@ export default function OrderEntryPage() {
   const handleOcrEdit = (field, value) => {
     setOcrResult((prev) => {
       if (!prev) return prev;
-      const next = { ...prev, data: { ...prev.data, [field]: value } };
+      const next = { ...prev, data: { ...prev.data, [field]: value }, ...(field === 'delivery_address' ? { deliveryAddressEdited: true } : {}) };
       ocrResultRef.current = next;
       return next;
     });
@@ -768,7 +775,7 @@ export default function OrderEntryPage() {
                         <select
                           id={fieldId}
                           className={`ocr-confirm__input ocr-confirm__select${fieldError ? ' ocr-confirm__input--error' : ''}`}
-                          value={ocrResult.data[key] || ''}
+                          value={ocrConfirmData[key] || ''}
                           onChange={(e) => handleOcrEdit(key, e.target.value)}
                           aria-invalid={Boolean(fieldError)}
                           aria-describedby={fieldError ? `${fieldId}-error` : undefined}
@@ -777,15 +784,15 @@ export default function OrderEntryPage() {
                           {dropdown.map((opt) => (
                             <option key={opt} value={opt}>{opt}</option>
                           ))}
-                          {ocrResult.data[key] && !dropdown.includes(ocrResult.data[key]) && (
-                            <option value={ocrResult.data[key]}>{ocrResult.data[key]} (인식값)</option>
+                          {ocrConfirmData[key] && !dropdown.includes(ocrConfirmData[key]) && (
+                            <option value={ocrConfirmData[key]}>{ocrConfirmData[key]} (인식값)</option>
                           )}
                         </select>
                       ) : textarea ? (
                         <textarea
                           id={fieldId}
                           className={`ocr-confirm__input ocr-confirm__textarea${fieldError ? ' ocr-confirm__input--error' : ''}`}
-                          value={ocrResult.data[key] || ''}
+                          value={ocrConfirmData[key] || ''}
                           onChange={(e) => handleOcrEdit(key, e.target.value)}
                           rows={2}
                           aria-invalid={Boolean(fieldError)}
@@ -796,7 +803,7 @@ export default function OrderEntryPage() {
                           id={fieldId}
                           type={type || 'text'}
                           className={`ocr-confirm__input${fieldError ? ' ocr-confirm__input--error' : ''}`}
-                          value={ocrResult.data[key] || ''}
+                          value={ocrConfirmData[key] || ''}
                           onChange={(e) => handleOcrEdit(key, type === 'number' ? Number(e.target.value) || '' : e.target.value)}
                           aria-invalid={Boolean(fieldError)}
                           aria-describedby={fieldError ? `${fieldId}-error` : undefined}

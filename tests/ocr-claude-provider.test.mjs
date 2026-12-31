@@ -200,6 +200,35 @@ test('Claude 가 일부 칸만 못 읽으면 Claude 값은 두고 빈 칸만 Gem
   assert.equal(res.body.data.quantity, 1);
 });
 
+test('Claude 부분 결과의 주소는 일치하는 Gemini 전체 주소로만 보완한다', async () => {
+  const { res } = await run({
+    env: { ANTHROPIC_API_KEY: 'sk-ant-test', GEMINI_API_KEY: 'g-test' },
+    fetchImpl: (url) => {
+      if (url.includes('anthropic.com')) return jsonResponse(claudeMessage({ ...PARTIAL, delivery_address: '동교로' }));
+      return jsonResponse(geminiMessage({ ...COMPLETE, delivery_address: '서울 마포구 동교로 12' }));
+    },
+  });
+  assert.equal(res.body.provider, 'claude+gemini');
+  assert.equal(res.body.data.delivery_address, '서울 마포구 동교로 12');
+});
+
+test('OpenAI 부분 결과의 전체 주소를 Gemini의 짧은 주소나 실패로 잃지 않는다', async () => {
+  const address = '서울 마포구 동교로 12';
+  const partial = { ...PARTIAL, delivery_address: address };
+  for (const geminiFails of [false, true]) {
+    const { res } = await run({
+      env: { OPENAI_API_KEY: 'sk-openai-test', GEMINI_API_KEY: 'g-test' },
+      fetchImpl: (url) => {
+        if (url.includes('openai.com')) return jsonResponse({ output_text: JSON.stringify(partial) });
+        if (geminiFails) return jsonResponse({ error: { message: 'unavailable' } }, 503);
+        return jsonResponse(geminiMessage({ ...COMPLETE, delivery_address: '동교로' }));
+      },
+    });
+    assert.equal(res.body.provider, geminiFails ? 'manual' : 'gemini');
+    assert.equal(res.body.data.delivery_address, address);
+  }
+});
+
 test('Claude 키만 있고 Gemini 키가 없으면 Claude 가 읽은 칸을 수동 확인으로 넘긴다', async () => {
   const { res, calls } = await run({
     env: { ANTHROPIC_API_KEY: 'sk-ant-test' },

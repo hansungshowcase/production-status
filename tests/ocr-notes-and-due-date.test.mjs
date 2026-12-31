@@ -86,6 +86,37 @@ test('impossible OCR due dates are rejected instead of rolling into another mont
   assert.equal(extractDueDateFromText('납기일: 2028-02-29'), '2028-02-29');
 });
 
+test('yearless OCR due dates use the order date and roll across New Year', () => {
+  assert.equal(extractDueDateFromText('납기일 1월 8일', '2026-12-30'), '2027-01-08');
+  assert.equal(extractDueDateFromText('납기일 12월 30일', '2026-12-30'), '2026-12-30');
+  assert.equal(extractDueDateFromText('발주일자 2026. 12. 30\n납기일 1월 8일'), '2027-01-08');
+  assert.equal(extractDueDateFromText('주문일자: 2026년 6월 24일\n납기일 7월 1일'), '2026-07-01');
+  assert.equal(extractDueDateFromText('주문일 2026/06/24\n납기일 7월 1일', '2027-06-24'), '2027-07-01');
+  assert.equal(extractDueDateFromText('발주일 2026-06-24\n납기일 7월 1일', '2027-02-29'), '2026-07-01');
+  assert.equal(extractDueDateFromOrder({ order_date: '2026-12-30', notes: '납기일 1월 8일' }), '2027-01-08');
+  const withoutOrderDate = extractDueDateFromText('납기일 7월 1일');
+  assert.equal(extractDueDateFromText('납기일 7월 1일', '2027-02-29'), withoutOrderDate);
+  assert.equal(extractDueDateFromText('주문일 2027-02-29\n납기일 7월 1일'), withoutOrderDate);
+});
+
+test('yearless OCR due dates validate the chosen calendar year including leap days', () => {
+  assert.equal(extractDueDateFromText('납기일 2월 29일', '2027-12-30'), '2028-02-29');
+  assert.equal(extractDueDateFromText('납기일 2월 29일', '2028-01-01'), '2028-02-29');
+  assert.equal(extractDueDateFromText('납기일 2월 29일', '2028-03-01'), null);
+  assert.equal(extractDueDateFromText('납기일 2월 29일', '2027-01-01'), null);
+  assert.equal(extractDueDateFromText('납기일 4월 31일', '2026-12-30'), null);
+  assert.equal(extractDueDateFromText('납기일 2월 291일', '2028-01-01'), null);
+});
+
+test('explicit OCR due dates retain their year regardless of the order date', () => {
+  assert.equal(extractDueDateFromText('납기일 2026-01-08', '2026-12-30'), '2026-01-08');
+  assert.equal(extractDueDateFromText('납기일 26. 1. 8', '2026-12-30'), '2026-01-08');
+  assert.equal(extractDueDateFromText('납기일 2026년 1월 8일', '2026-12-30'), '2026-01-08');
+  assert.equal(extractDueDateFromText('납기일 2027년 2월 29일', '2028-01-01'), null);
+  assert.equal(extractDueDateFromText('납기일 2028-02-29', '2027-12-30'), '2028-02-29');
+  assert.equal(extractDueDateFromOrder({ due_date: '2026-01-08', order_date: '2026-12-30', notes: '납기일 1월 8일' }), '2026-01-08');
+});
+
 test('OCR raw text is not rendered as a visible work memo', () => {
   assert.equal(getVisibleOrderMemo('OCR \uC6D0\uBB38:\n<\uC791\uC5C5\uC9C0\uC2DC\uC11C>\n\uB0A9\uAE30\uC77C 7\uC6D43\uC77C'), '');
   assert.equal(getVisibleOrderMemo('OCR \uC6D0\uBB38:\n&lt;\uC791\uC5C5\uC9C0\uC2DC\uC11C&gt;\n\uBC1C\uC8FC\uC77C 2026-06-19\n\uC678\uAD00\uC0C9\uC0C1 \uD654\uC774\uD2B8'), '');

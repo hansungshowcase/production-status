@@ -25,11 +25,14 @@ const NIGHT = Date.parse('2026-11-19T15:30:00Z'); // KST 11-20 00:30
 const ENV = { SMS_SENDER: '0212345678' };
 
 // 2026-11-20 기준 days=20 → 출고일 2026-10-31 이 오늘 대상(창은 10-28 ~ 10-31)
-function fakeDb({ template = {}, orders = [], optouts = [], beforeInsert } = {}) {
+function fakeDb({ template = {}, orders = [], optouts = [], beforeInsert, beforeRetryDelete, afterAtomicClaim } = {}) {
   const state = {
     tpl: { id: 7, name: '소개 혜택 안내', body: BODY, image: null, images: JSON.stringify([JPG, JPG]), auto_kind: 'ship_plus_days', auto_days: 20, auto_enabled: true, auto_start_date: '2026-10-01', ...template },
-    templates: [], orders, optouts: optouts.map(phoneHash), sends: [], nextId: 1, sql: [], manual: [], tplNext: 1,
+    templates: [], orders, optouts: optouts.map(phoneHash), sends: [], nextId: 1, sql: [], manual: [], tplNext: 1, atomicClaims: [],
   };
+  const templateById = id => Number(state.tpl.id) === Number(id) ? state.tpl : state.templates.find(row => Number(row.id) === Number(id));
+  const ruleToken = row => row ? JSON.stringify(row) : null;
+  const protectedRow = row => row.status !== 'failed' || ['080 수신거부', '수신번호 거절'].includes(row.reason);
   const db = {
     state,
     async execute({ sql, args }) {
@@ -39,17 +42,37 @@ function fakeDb({ template = {}, orders = [], optouts = [], beforeInsert } = {})
       if (t.startsWith('SELECT conname FROM pg_constraint')) return { rows: [] };
       if (t.startsWith('SELECT id, name, body, image, images, auto_kind, auto_days, auto_enabled, auto_start_date')) return { rows: args[0] === state.tpl.id ? [state.tpl] : [] };
       if (t.startsWith('SELECT id, name, body, image, images, auto_kind, auto_days, auto_enabled')) return { rows: state.templates.filter(r => r.id === args[0]) };
+      if (t.includes('AS rule_token FROM sms_text_templates WHERE id IN (?, ?)')) return { rows: args.map(templateById).filter(Boolean).map(row => ({ ...row, rule_token: ruleToken(row) })) };
       if (t.startsWith("SELECT id FROM sms_text_templates WHERE auto_enabled = true")) return { rows: state.tpl.auto_enabled ? [{ id: state.tpl.id }] : [] };
       if (t.includes('FROM orders') && t.includes('LEFT(order_date')) return { rows: state.orders.filter(o => o.order_date && o.order_date.slice(0, 10) >= args[0] && o.order_date.slice(0, 10) <= args[1]).map(o => ({ id: o.id, phone: o.phone, client_name: o.client_name, ship_day: o.order_date.slice(0, 10) })) };
       if (t.includes('FROM orders')) return { rows: state.orders.filter(o => o.status === 'shipped' && o.ship_date.slice(0, 10) >= args[0] && o.ship_date.slice(0, 10) <= args[1]).map(o => ({ id: o.id, phone: o.phone, client_name: o.client_name, ship_day: o.ship_date.slice(0, 10) })) };
       if (t.startsWith('SELECT phone_hash FROM sms_optouts')) return { rows: state.optouts.map(phone_hash => ({ phone_hash })) };
+      if (t.startsWith('SELECT phone_hash, order_id') && t.includes('EXISTS (SELECT 1 FROM sms_text_templates')) {
+        assert.match(t, /COALESCE\(kind, ''\) <> 'catchup'/);
+        assert.match(t, /status <> 'failed' OR reason IN \('080 수신거부', '수신번호 거절'\)/);
+        const sameDayOnly = t.includes('AND kst_date = ?');
+        const [peerId, ...rest] = args;
+        const [ownId, ownToken, checkedPeerId, peerToken] = sameDayOnly ? rest.slice(1) : rest;
+        assert.equal(peerId, checkedPeerId);
+        if (ruleToken(templateById(ownId)) !== ownToken || ruleToken(templateById(peerId)) !== peerToken) return { rows: [] };
+        return { rows: state.sends.filter(row => row.template_id === peerId && row.kind !== 'catchup' && protectedRow(row)
+          && (!sameDayOnly || row.kst_date === rest[0])) };
+      }
       if (t.startsWith('SELECT phone_hash, order_id')) return { rows: state.sends.filter(r => r.template_id === args[0] && (!t.includes("status <> 'failed'") || r.status !== 'failed')) };
       if (t.startsWith('SELECT DISTINCT phone_hash FROM sms_event_sends WHERE template_id')) return { rows: (state.eventSends || []).filter(r => r.template_id === args[0] && r.kst_date === args[1] && r.status === 'sent').map(r => ({ phone_hash: r.phone_hash })) }; // 연쇄: 앞 문구가 오늘 보낸 번호
       if (t.startsWith('SELECT DISTINCT phone_hash FROM sms_auto_sends WHERE template_id')) return { rows: state.sends.filter(r => r.template_id === args[0] && r.kst_date === args[1] && r.status === 'sent').map(r => ({ phone_hash: r.phone_hash })) };
       if (t.startsWith('UPDATE sms_text_templates SET auto_enabled = CASE WHEN COALESCE(auto_chain')) { const row = state.templates.find(r => r.id === args[2]); if ((row.auto_chain || '') !== args[0]) row.auto_enabled = false; row.auto_chain = args[1]; return { rows: [{ id: row.id }] }; }
       if (t.startsWith('SELECT DISTINCT phone_hash FROM sms_auto_sends WHERE kst_date')) return { rows: state.sends.filter(r => r.kst_date === args[0] && (!t.includes("status <> 'failed'") || r.status !== 'failed')).map(r => ({ phone_hash: r.phone_hash })) };
       if (t.startsWith('SELECT DISTINCT e.phone_hash FROM sms_event_sends')) return { rows: (state.bmsToday || []).map(phone_hash => ({ phone_hash })) }; // 오늘 나간 브랜드메시지 번호(event 해시)
-      if (t.startsWith("DELETE FROM sms_auto_sends WHERE template_id = ? AND status = 'failed'")) { const n = (args.length - 1) / 2; const hs = args.slice(1, 1 + n); const os = args.slice(1 + n); state.sends = state.sends.filter(r => !(r.template_id === args[0] && r.status === 'failed' && (hs.includes(r.phone_hash) || os.includes(r.order_id)))); return { rows: [] }; }
+      if (t.startsWith("DELETE FROM sms_auto_sends WHERE template_id = ? AND status = 'failed'")) {
+        beforeRetryDelete?.(state);
+        const n = (args.length - 1) / 2;
+        const hs = args.slice(1, 1 + n), os = args.slice(1 + n);
+        const preserveRejected = /NOT IN \('080 수신거부', '수신번호 거절'\)/.test(t);
+        state.sends = state.sends.filter(r => !(r.template_id === args[0] && r.status === 'failed'
+          && (!preserveRejected || !protectedRow(r)) && (hs.includes(r.phone_hash) || os.includes(r.order_id))));
+        return { rows: [] };
+      }
       if (t.startsWith('UPDATE sms_text_templates SET auto_skip_reason = ?')) { (state.skips ||= []).push(args[0]); return { rows: [{ id: args[1] }] }; }
       if (t.startsWith('UPDATE sms_text_templates SET auto_skip_reason = NULL')) { state.skipCleared = (state.skipCleared || 0) + 1; return { rows: [{ id: args[0] }] }; }
       if (t.startsWith('UPDATE sms_text_templates SET auto_ata_fail_at = CASE')) { state.failMark = (state.failMark || 0) + 1; return { rows: [{ id: args[0] }] }; }
@@ -84,7 +107,7 @@ function fakeDb({ template = {}, orders = [], optouts = [], beforeInsert } = {})
         }
         return { rows };
       }
-      if (t.startsWith("DELETE FROM sms_auto_sends WHERE status = 'claimed'")) { state.sends = state.sends.filter(r => !args.includes(r.id)); return { rows: [] }; }
+      if (t.startsWith("DELETE FROM sms_auto_sends WHERE status = 'claimed'")) { state.sends = state.sends.filter(r => !(r.status === 'claimed' && args.includes(r.id))); return { rows: [] }; }
       if (t.startsWith('UPDATE sms_auto_sends SET status = ?, part_status')) {
         const [status, part_status, reason, group_ids, ...ids] = args;
         for (const r of state.sends.filter(x => ids.includes(x.id))) Object.assign(r, { status, part_status, reason, group_ids });
@@ -158,6 +181,40 @@ function fakeDb({ template = {}, orders = [], optouts = [], beforeInsert } = {})
       }
       throw new Error(`예상 못 한 SQL ${t}`);
     },
+    async atomicBatch(queries) {
+      assert.equal(queries.length, 1);
+      const [{ sql, args }] = queries;
+      const t = sql.replace(/\s+/g, ' ').trim();
+      state.atomicClaims.push({ t, args });
+      assert.match(t, /INSERT INTO sms_auto_sends/);
+      assert.match(t, /NOT EXISTS \( SELECT 1 FROM sms_auto_sends history/);
+      assert.match(t, /history\.phone_hash = target\.phone_hash OR history\.order_id = target\.order_id/);
+      assert.match(t, /status <> 'failed' OR reason IN \('080 수신거부', '수신번호 거절'\)/);
+      assert.match(t, /ON CONFLICT DO NOTHING RETURNING id, phone_hash, round/);
+      const size = [...t.matchAll(/\(\?::bigint, \?::text, \?::text, \?::bigint, \?::text, \?::text, \?::int\)/g)].length;
+      assert.ok(size > 0);
+      const [ownId, ownToken, peerId, ...rest] = args.slice(size * 7);
+      const paired = t.includes('OR (history.template_id = ?');
+      const peerExists = !t.includes('NOT EXISTS (SELECT 1 FROM sms_text_templates WHERE id = ?)');
+      if (ruleToken(templateById(ownId)) !== ownToken || (peerExists ? ruleToken(templateById(peerId)) !== rest[0] : templateById(peerId))) return [{ rows: [] }];
+      const sameDayOnly = t.includes('AND history.kst_date = ?');
+      if (paired) {
+        assert.match(t, /COALESCE\(history.kind, ''\) <> 'catchup'/);
+        assert.equal(rest[1], peerId);
+      }
+      const rows = [];
+      for (let i = 0; i < size; i += 1) {
+        const [template_id, phone_hash, phone_last4, order_id, ship_date, kst_date, round] = args.slice(i * 7, (i + 1) * 7);
+        if (state.sends.some(r => (r.round || 1) === round && (r.phone_hash === phone_hash || r.order_id === order_id)
+          && (r.template_id === template_id || (paired && r.template_id === peerId && r.kind !== 'catchup' && protectedRow(r)
+            && (!sameDayOnly || r.kst_date === rest.at(-1)))))) continue;
+        const row = { id: state.nextId++, template_id, phone_hash, phone_last4, order_id, ship_date, kst_date, status: 'claimed', round };
+        state.sends.push(row);
+        rows.push({ id: row.id, phone_hash, round });
+      }
+      afterAtomicClaim?.(state);
+      return [{ rows }];
+    },
   };
   return db;
 }
@@ -181,7 +238,8 @@ const setup = opts => { _resetAutoSchemaForTest(); _resetTextTemplateSchemaForTe
 const PLAIN = 'https://cafe.naver.com/01027857623/1757'; // (광고)·080 이 없는 Make 원문 같은 본문
 const CHAIN = { after: 19, subject: '한성쇼케이스 SNS 리뷰 4만원 지급이벤트', from: '01077314237', plain: true };
 const tpl = (extra = {}) => ({ id: 7, name: 'SNS 리뷰 이벤트', body: PLAIN, images: [JPG], auto_kind: 'ship_plus_days', auto_days: 1, auto_enabled: true, auto_start_date: '2026-10-01', auto_send_from: '', auto_repeat: 1, auto_interval: 30, auto_chain: CHAIN, ...extra });
-const go = (db, provider, template, extra = {}) => runAutoSend(template, { db, provider, env: ENV, nowMs: NOW, ...extra });
+const fakeBalance = { async getBalance() { return 100000; } };
+const go = (db, provider, template, extra = {}) => runAutoSend(template, { db, provider, env: ENV, nowMs: NOW, kakao: fakeBalance, ...extra });
 const shipped = '2026-11-19'; // days=1 이면 어제 출고분이 오늘 대상
 
 // ---------- 1. after 없는 chain ----------
@@ -735,7 +793,7 @@ test('process_completed_plus_days 반복·간격·사본: 20일 뒤 50일 간격
   };
   _resetAutoSchemaForTest();
   _resetTextTemplateSchemaForTest();
-  const out = await runAutoSend({ ...db.state.templates[0], auto_enabled: true, auto_copy_to: '', images: [] }, { db, provider: p, env: ENV, nowMs: runNow });
+  const out = await runAutoSend({ ...db.state.templates[0], auto_enabled: true, auto_copy_to: '', images: [] }, { db, provider: p, env: ENV, nowMs: runNow, kakao: fakeBalance });
   assert.equal(out.sent, 2);
   assert.deepEqual(sentBatches[0], ['01011110001', '01011110002'], '1번은 1회차, 2번은 2회차(50일 뒤) 발송, 3번은 직전 1회차 이력으로 제외');
   assert.equal(db.state.sends.find(r => r.order_id === 2 && r.round === 2)?.status, 'sent');
@@ -788,4 +846,141 @@ test('서울·경기 공정 안내의 미발송 이유는 당일 기준 공정�
   db.state.processes.length = 1;
   assert.equal((await check()).region_miss, undefined);
   assert.equal(db.state.sends.length, 1);
+});
+
+// 동일한 유튜브 초대장을 보내는 두 공정 문구의 실제 runAutoSend/autoStatus 경로.
+const interviewTemplate = id => ({
+  ...tpl(), id, name: '유튜브 인터뷰 참여 안내', body: '#{고객명}님, 유튜브 인터뷰 참여 안내입니다.',
+  auto_kind: 'process_completed_plus_days', auto_days: 1, auto_step: id === 34 ? '조립작업' : '용접작업',
+  auto_start_date: '2026-11-16', auto_send_time: '10:00', auto_audience: 'customer', auto_msg_type: 'ad',
+  auto_ata_template: '', auto_chain: { region: 'seoul_gyeonggi', plain: true, subject: '참여 안내', from: '0212345678' },
+});
+const rawInterviewTemplate = id => {
+  const template = interviewTemplate(id);
+  return { ...template, image: null, images: JSON.stringify(template.images), auto_chain: JSON.stringify(template.auto_chain) };
+};
+const interviewOrder = (id, delivery_address, phone = `0101111${String(id).padStart(4, '0')}`) => ({
+  ...order(id, phone, shipped, '고객'), delivery_address,
+});
+function setupInterview(orders, options = {}) {
+  const db = setup({ template: rawInterviewTemplate(35), orders, ...options });
+  db.state.templates.push(rawInterviewTemplate(34));
+  db.state.processes = orders.map(({ id }) => ({ order_id: id, step_name: '용접작업', completed_at: '2026-11-19T01:00:00.000Z' }));
+  return db;
+}
+const interviewStatus = async db => (await autoStatus(db, { id: 35, nowMs: NOW, env: ENV })).body;
+const history = (id, order, status, reason = null, phone = order.phone) => ({
+  id, template_id: 34, order_id: order.id, phone_hash: phoneHash(phone), status, reason, round: 1, kst_date: '2026-11-18',
+});
+
+test('유튜브 #35: 주소 확인 후 자동 대상 선정, 관외·수신거부·이전 #34 기발송 및 영구 거절 제외, 선점·발송 결과 일치', async () => {
+  const orders = [
+    interviewOrder(1, '배송지: 서울, 강남구 테헤란로 1'),
+    interviewOrder(2, '경기도성남시분당구판교로'),
+    interviewOrder(3, '주소 미정'),
+    interviewOrder(4, '부산 해운대구'),
+    interviewOrder(5, '경기도 안양시'),
+    interviewOrder(6, '서울 송파구'),
+    interviewOrder(7, '경기 수원시', ''),
+    interviewOrder(8, '경기 광명시'),
+    interviewOrder(9, '서울 마포구'),
+    interviewOrder(10, '경기 광주시 오포로'),
+    interviewOrder(11, '서울 마포구'),
+  ];
+  const db = setupInterview(orders, { optouts: [orders[4].phone] });
+  db.state.sends.push(
+    history(100, { ...orders[5], id: 60 }, 'sent'), // 같은 번호지만 다른 주문
+    history(101, orders[7], 'sent', null, '01099990008'), // 같은 주문이지만 바뀐 번호
+    history(102, orders[8], 'failed', '접수 실패'),
+    history(103, orders[9], 'uncertain'),
+    history(104, orders[10], 'failed', '수신번호 거절'),
+  );
+  const initial = await interviewStatus(db);
+  assert.equal(initial.today_targets, 3);
+  assert.deepEqual(initial.region_review, { date: '2026-11-20', unknown: true, missing_phone: true, already_invited: false });
+  assert.doesNotMatch(JSON.stringify(initial), /테헤란로|주소 미정|0101111/);
+
+  // 운영자가 불명확한 주소를 확인해 기존 주문에 입력하면 다음 조회·실행에서 자동으로 선정한다.
+  orders[2].delivery_address = '서울특별시 마포구 동교로';
+  const corrected = await interviewStatus(db);
+  assert.equal(corrected.today_targets, 4);
+  assert.deepEqual(corrected.region_review, { date: '2026-11-20', unknown: false, missing_phone: true, already_invited: false });
+
+  const provider = fakeProvider();
+  const result = await go(db, provider, interviewTemplate(35));
+  const expected = [orders[0], orders[1], orders[2], orders[8]];
+  assert.equal(result.targets, corrected.today_targets);
+  assert.equal(result.claimed, expected.length);
+  assert.equal(result.sent, expected.length);
+  assert.equal(db.state.atomicClaims.length, 1);
+  assert.equal(provider.calls.send.length, 1);
+  assert.equal(provider.calls.send[0].from, '0212345678');
+  assert.deepEqual(provider.calls.send[0].messages.map(message => message.to), expected.map(row => row.phone));
+  assert.ok(provider.calls.send[0].messages.every(message => message.subject === '참여 안내' && message.fileId));
+  assert.deepEqual(db.state.sends.filter(row => row.template_id === 35).map(row => [row.order_id, row.status]),
+    expected.map(row => [row.id, 'sent']));
+
+  const completed = await interviewStatus(db);
+  assert.equal(completed.today_targets, 0);
+  assert.equal(completed.sent_today, expected.length);
+  assert.equal((await go(db, provider, interviewTemplate(35))).targets, 0);
+  assert.equal(provider.calls.send.length, 1);
+});
+
+test('유튜브 #35: #34 기발송만 남았으면 대상 0의 사유는 동일 초대장 기발송이다', async () => {
+  const orders = [interviewOrder(1, '서울 마포구')];
+  const db = setupInterview(orders);
+  db.state.sends.push(history(100, orders[0], 'sent'));
+  const status = await interviewStatus(db);
+  assert.equal(status.today_targets, 0);
+  assert.equal(status.sent_today, 0);
+  assert.deepEqual(status.region_review, { date: '2026-11-20', unknown: false, missing_phone: false, already_invited: true });
+  const provider = fakeProvider();
+  assert.equal((await go(db, provider, interviewTemplate(35))).targets, 0);
+  assert.equal(provider.calls.send.length, 0);
+  assert.equal(db.state.atomicClaims.length, 0);
+});
+
+test('유튜브 #35: 선점 중 마감이 지나면 발송 요청 전 선점 해제하고 다음 크론에서 한 번 발송한다', async () => {
+  const orders = [interviewOrder(1, '경기도 성남시')];
+  let now = 0;
+  let expire = true;
+  const db = setupInterview(orders, { afterAtomicClaim: () => { if (expire) now = 11000; } });
+  const provider = fakeProvider();
+  const deps = { tick: () => now, deadline: 10000 };
+  const expired = await go(db, provider, interviewTemplate(35), deps);
+  assert.equal(expired.targets, 1);
+  assert.equal(expired.reason, 'time');
+  assert.equal(expired.claimed, 0);
+  assert.equal(expired.sent, 0);
+  assert.equal(db.state.atomicClaims.length, 1);
+  assert.equal(provider.calls.send.length, 0);
+  assert.equal(db.state.sends.length, 0);
+  assert.ok(db.state.sql.some(sql => sql.startsWith("DELETE FROM sms_auto_sends WHERE status = 'claimed' AND id IN")));
+  assert.equal((await interviewStatus(db)).today_targets, 1);
+
+  expire = false;
+  now = 0;
+  const retried = await go(db, provider, interviewTemplate(35), { ...deps, nowMs: NOW + 5 * 60 * 1000 });
+  assert.equal(retried.sent, 1);
+  assert.equal(db.state.atomicClaims.length, 2);
+  assert.equal(provider.calls.send.length, 1);
+  assert.equal(db.state.sends[0].status, 'sent');
+  assert.equal((await go(db, provider, interviewTemplate(35), deps)).targets, 0);
+  assert.equal(provider.calls.send.length, 1);
+});
+
+test('유튜브 #35: 후보 조회 뒤 기록된 영구 수신번호 거절은 재시도 정리·동시 선점에서 보존한다', async () => {
+  const orders = [interviewOrder(1, '서울 강남구')];
+  const rejected = { ...history(100, orders[0], 'failed', '수신번호 거절'), template_id: 35 };
+  const db = setupInterview(orders, { beforeRetryDelete: state => { state.sends.push(rejected); } });
+  const provider = fakeProvider();
+  const result = await go(db, provider, interviewTemplate(35));
+  assert.equal(result.targets, 1);
+  assert.equal(result.claimed, 0);
+  assert.equal(result.sent, 0);
+  assert.equal(db.state.atomicClaims.length, 1);
+  assert.equal(provider.calls.send.length, 0);
+  assert.deepEqual(db.state.sends, [rejected]);
+  assert.equal((await interviewStatus(db)).today_targets, 0);
 });

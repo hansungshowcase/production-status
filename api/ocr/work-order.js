@@ -7,6 +7,7 @@ import { isCanonicalCalendarDate } from '../../src/utils/dateUtils.js';
 import { parseWorkOrderJson } from '../_lib/ocrParse.js';
 import { extractIndividualQuantity, parsePositiveIntegerQuantity } from '../../src/utils/quantity.js';
 import { validateImageFile } from '../_lib/imageFileValidation.js';
+import { normalizeOcrDeliveryAddress, preferDetailedOcrAddress } from '../../src/pages/deliveryAddressOcr.js';
 
 export const config = {
   api: {
@@ -33,7 +34,7 @@ const CLAUDE_IMAGE_MAX_SCALE = 3;
 const CLAUDE_HEADER_ZOOM_PORTION = 0.3;
 const CLAUDE_HEADER_ZOOM_MAX_SCALE = 4;
 const CLAUDE_HEADER_ZOOM_PROMPT = `
-- 두 번째 사진은 첫 번째 사진의 윗부분을 크게 확대한 것이다. 발주처, 발주일, 연락처, 담당자, 품명, 규격, 수량은 두 번째 사진의 글자를 기준으로 읽는다. 두 번째 사진에 없는 칸과 아래쪽 내용은 첫 번째 사진에서 읽는다.`;
+- 두 번째 사진은 첫 번째 사진의 윗부분을 크게 확대한 것이다. 발주처, 발주일, 연락처, 담당자, 품명, 규격, 수량은 두 번째 사진의 글자를 기준으로 읽는다. 두 번째 사진에 없는 칸과 아래쪽 내용은 첫 번째 사진에서 읽는다. 납품주소가 확대 사진에서 잘렸으면 첫 번째 사진에서 전체 주소 칸을 확인한다.`;
 // Claude 는 품명이 목록에 없으면 정직하게 null 을 돌려줘 수동 입력으로 빠졌다(27장 중 6장).
 const CLAUDE_EXTRA_PROMPT = `
 - product_type은 null로 두지 않는다. 품명에 목록의 용도가 적혀 있지 않은 일반 냉장 쇼케이스("앞문 냉장", "냉장쇼케이스" 등)는 "진열"로 한다. 냉동 제품처럼 목록 어디에도 가깝지 않을 때만 품명 칸의 제품 종류 낱말을 적힌 그대로 쓴다(예: "냉동고").`;
@@ -121,7 +122,7 @@ quantity는 이 작업지시서 한 줄의 개별 제작 수량만 반환하세�
   "order_date": "발주일 (YYYY-MM-DD 형식, 연도 불분명시 ${CURRENT_YEAR})",
   "due_date": "납기일 (YYYY-MM-DD 형식, 연도 불분명시 ${CURRENT_YEAR})",
   "phone": "연락처/전화번호",
-  "delivery_address": "납품주소/배송주소",
+  "delivery_address": "납품주소/배송주소 칸의 전체 주소 (여러 줄이면 모두 포함)",
   "freight_payment": "운임여부 (예: 소비자부담, 본사부담, 27만원)",
   "balance": "잔금여부 칸의 금액 (원 단위 숫자만. 예: ₩ 2,000,000 이면 2000000. 비어있으면 null)",
   "sales_person": "담당자/영업담당",
@@ -143,7 +144,8 @@ const ESSENTIAL_FIELD_PROMPT = `
 - client_name은 발주처 칸에 적힌 글자를 한 글자씩 보이는 그대로 옮긴다. 낯선 상호라도 흔한 단어로 바꾸거나 맞춤법을 고치지 않는다.
 - sales_person은 신은철, 이준형 또는 황보민수만 반환한다. 김보수(김보수 팀장 포함)는 이준형으로, 신은절은 신은철로 정규화한다. 판독 불가하면 null로 둔다.
 - due_date는 납기/납기일/납기일자 라벨 바로 뒤의 날짜를 우선 읽고 반드시 실제 YYYY-MM-DD 날짜로 반환한다. 연도가 없으면 ${CURRENT_YEAR}년을 사용하며, 읽지 못하면 null로 둔다.
-- quantity는 수량 칸의 개별 제작 대수만 반환한다. "1대(급) 총6대"이면 1을 반환하고, 총수량만 보이거나 확실하지 않으면 null로 둔다.`;
+- quantity는 수량 칸의 개별 제작 대수만 반환한다. "1대(급) 총6대"이면 1을 반환하고, 총수량만 보이거나 확실하지 않으면 null로 둔다.
+- delivery_address는 납품주소/배송주소 칸의 시도, 시군구, 도로명 및 번호, 상세주소 등 보이는 내용을 줄이 나뉘어도 빠짐없이 옮긴다. 해당 칸 밖의 주소, 이메일 주소를 섞거나 보이지 않는 주소를 추정하지 않는다. 읽을 수 있는 주소가 없으면 null로 둔다.`;
 
 export function validateOcrImageFile(filePart) {
   return validateImageFile(filePart, {
@@ -246,6 +248,7 @@ export function normalizeOcrResult(parsed) {
   parsed.sales_person = normalizeOcrSalesPerson(parsed.sales_person);
 
   parsed.notes = normalizeOrderMemoForStorage(parsed.notes);
+  if (parsed.delivery_address != null) parsed.delivery_address = normalizeOcrDeliveryAddress(parsed.delivery_address);
 
   return parsed;
 }
@@ -261,6 +264,8 @@ export function fillEmptyOcrFields(primary, secondary) {
       merged[key] = secondary[key];
     }
   }
+  const deliveryAddress = preferDetailedOcrAddress(primary?.delivery_address, secondary?.delivery_address);
+  if (deliveryAddress) merged.delivery_address = deliveryAddress;
   merged.due_date = rollDueDateAfterOrderDate(merged.due_date, merged.order_date);
   return merged;
 }
@@ -482,6 +487,7 @@ export default cors(async function handler(req, res) {
 
   let claudeAttempted = false;
   let claudePartial = null;
+  let openAiPartialAddress = '';
 
   try {
     if (anthropicKey) {
@@ -534,6 +540,7 @@ export default cors(async function handler(req, res) {
           });
         }
         if (!hasCompleteOcrEssentials(parsed) && geminiKey) {
+          openAiPartialAddress = parsed.delivery_address || '';
           console.warn('OpenAI OCR returned incomplete essentials, trying Gemini fallback');
         } else {
           return res.json({
@@ -560,7 +567,7 @@ export default cors(async function handler(req, res) {
       ? Math.max(GEMINI_MIN_TIMEOUT_MS, Math.min(GEMINI_TIMEOUT_MS, OCR_TOTAL_BUDGET_MS - (Date.now() - startedAt)))
       : GEMINI_TIMEOUT_MS;
     const geminiParsed = await callGeminiOcr({ apiKey: geminiKey, mimeType, filePart, timeoutMs: geminiTimeoutMs });
-    // Claude 가 일부 칸만 못 읽었으면 Claude 가 읽은 칸은 그대로 두고 빈 칸만 Gemini 값으로 채운다.
+    // Claude 가 일부 칸만 못 읽었으면 빈 칸과 확인된 주소 보완만 Gemini 값으로 채운다.
     if (claudePartial) {
       const merged = fillEmptyOcrFields(claudePartial, geminiParsed);
       return res.json({
@@ -571,6 +578,9 @@ export default cors(async function handler(req, res) {
       });
     }
     const parsed = geminiParsed;
+    if (openAiPartialAddress) {
+      parsed.delivery_address = preferDetailedOcrAddress(openAiPartialAddress, geminiParsed.delivery_address);
+    }
     return res.json({
       success: hasCompleteOcrEssentials(parsed),
       provider: hasCompleteOcrEssentials(parsed) ? 'gemini' : 'manual',
@@ -594,7 +604,7 @@ export default cors(async function handler(req, res) {
       success: false,
       provider: 'manual',
       warning: '자동 인식이 어려워 수동 입력으로 전환했습니다. 작업지시서 이미지는 첨부되었습니다.',
-      data: EMPTY_OCR_DATA,
+      data: openAiPartialAddress ? { ...EMPTY_OCR_DATA, delivery_address: openAiPartialAddress } : EMPTY_OCR_DATA,
     });
   }
 });

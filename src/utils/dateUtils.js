@@ -82,24 +82,40 @@ function formatIsoDate(date) {
   ].join('-');
 }
 
-export function extractDueDateFromText(text) {
+function extractLabeledFullDate(text, label) {
+  const match = text.match(new RegExp(`${label}\\s*[:_\\-\\s]*(\\d{4}|\\d{2})\\s*[-./년]\\s*(\\d{1,2})\\s*[-./월]\\s*(\\d{1,2})(?!\\d)`));
+  if (!match) return undefined;
+
+  const [, rawYear, rawMonth, rawDay] = match;
+  const year = rawYear.length === 2 ? `20${rawYear}` : rawYear;
+  const candidate = `${year}-${rawMonth.padStart(2, '0')}-${rawDay.padStart(2, '0')}`;
+  return isCanonicalCalendarDate(candidate) ? candidate : null;
+}
+
+export function extractDueDateFromText(text, orderDate = '') {
   const str = String(text || '');
   if (!str.trim()) return null;
 
   const dueLabel = '(?:납기(?:일자|일)?|납품(?:일자|일)?|출고(?:일자|일)?)';
-  const isoMatch = str.match(new RegExp(`${dueLabel}\\s*[:_\\-\\s]*((?:20)?\\d{2}\\s*[-./]\\s*\\d{1,2}\\s*[-./]\\s*\\d{1,2})`));
-  if (isoMatch) {
-    const [rawYear, rawMonth, rawDay] = isoMatch[1].replace(/\s/g, '').split(/[-./]/);
-    const year = rawYear.length === 2 ? `20${rawYear}` : rawYear;
-    const candidate = `${year}-${rawMonth.padStart(2, '0')}-${rawDay.padStart(2, '0')}`;
-    return isCanonicalCalendarDate(candidate) ? candidate : null;
-  }
+  const fullDate = extractLabeledFullDate(str, dueLabel);
+  if (fullDate !== undefined) return fullDate;
 
-  const monthDayMatch = str.match(new RegExp(`${dueLabel}\\s*[:_\\-\\s]*(\\d{1,2}\\s*월\\s*\\d{1,2}\\s*[일알]?)`));
+  const monthDayMatch = str.match(new RegExp(`${dueLabel}\\s*[:_\\-\\s]*(\\d{1,2}\\s*월\\s*\\d{1,2}(?!\\d)\\s*[일알]?)`));
   if (monthDayMatch) {
-    const date = parseDate(monthDayMatch[1]);
     const parts = monthDayMatch[1].match(/(\d{1,2})\s*월\s*(\d{1,2})/);
-    if (!date || !parts) return null;
+    if (!parts) return null;
+    const baseDate = isCanonicalCalendarDate(orderDate)
+      ? orderDate
+      : extractLabeledFullDate(str, '(?:발주일(?:자)?|주문일(?:자)?)');
+    if (baseDate) {
+      const monthDay = `${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
+      const year = Number(baseDate.slice(0, 4)) + (monthDay < baseDate.slice(5) ? 1 : 0);
+      const candidate = `${String(year).padStart(4, '0')}-${monthDay}`;
+      return isCanonicalCalendarDate(candidate) ? candidate : null;
+    }
+
+    const date = parseDate(monthDayMatch[1]);
+    if (!date) return null;
     if (date.getMonth() + 1 !== Number(parts[1]) || date.getDate() !== Number(parts[2])) return null;
     return formatIsoDate(date);
   }
@@ -115,7 +131,7 @@ export function extractDueDateFromOrder(order) {
     order.notes,
     order.remarks,
     order.etc_notes,
-  ].filter(Boolean).join('\n'));
+  ].filter(Boolean).join('\n'), order.order_date);
 }
 
 /**

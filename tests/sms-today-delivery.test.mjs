@@ -114,3 +114,18 @@ test('고객·직원 전체 내역은 제한된 주문·생산 기록이 아닌 
   assert.equal(read({ audience: 'staff' }, { counts }).text, '오늘 50건 발송 성공');
   assert.equal(read({ audience: 'staff' }, { counts: {} }).tone, 'unknown');
 });
+
+test('같은 날 실제 발송이 있어도 주소 불명과 번호 누락은 문구 상세에만 안내한다', () => {
+  const autoStatus = { effective: true, region_review: { date: log.date, unknown: true, missing_phone: true } };
+  const source = { autoId: 35, autoStatus };
+  const success = read(source, { auto_template_counts: { 35: row } });
+  assert.equal(success.text, '오늘 4건 발송 성공');
+  assert.match(success.note, /우편번호.*휴대폰/);
+  assert.match(read(source).note, /시·군·구/);
+  assert.match(read(source, { partial: true }).note, /우편번호/);
+  autoStatus.region_review = { date: log.date, already_invited: true };
+  assert.match(read(source).note, /동일한 유튜브/);
+  assert.equal(read(source, { auto_template_counts: { 35: row } }).note, '');
+  autoStatus.region_review.date = '2026-12-30';
+  assert.equal(read(source).note, undefined);
+});

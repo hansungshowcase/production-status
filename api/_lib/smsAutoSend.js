@@ -10,7 +10,8 @@ import { STEPS } from './steps.js';
 import { BMS_TEMPLATE_ID, bmsReady, bmsTestInWindow, isBmsTemplate, parseBmsConfig } from './smsBms.js';
 import { dueMarkEntries, ataReady, ataSendVars, nameVars, balanceShortFor, buildEventParts, catchupActive, catchupDailyCap, catchupMaxPerDay, cronLastRun, ensureEventSchema, eventExampleText, eventPhoneHash, fillVars, eventStatus, eventToggleOn, inTimedWindow, kstMinutes, loadEventTemplate, noteSkip, runEventSend, runGuarded, withEffective } from './smsEventSend.js';
 import { buildAdminCopySms, sendAdminCopySms } from './adminCopySms.js';
-import { isSeoulGyeonggiAddress } from '../../shared/addressRegion.js';
+import { deliveryRegion, isSeoulGyeonggiAddress } from '../../shared/addressRegion.js';
+import { claimInterview, isInterviewRule, loadInterviewHistory } from './youtubeInterviewClaims.js';
 
 export { buildAdminCopySms };
 
@@ -195,11 +196,14 @@ async function processDateTargets(db, { step, column, lower, upper, region = '',
     const day = kstDate(targetMs);
     if (day < lower || day > upper) continue;
     if (regionOnly) {
-      const inRegion = isSeoulGyeonggiAddress(row.delivery_address);
+      const regionResult = deliveryRegion(row.delivery_address);
+      const inRegion = regionResult === 'in';
       // 조회용으로 이번 기준일의 판정 여부만 남긴다. 과거 재시도 대상이나 주소 원문은 포함하지 않는다.
       if (regionCheck && day === upper && out.rows.length < TARGET_LIMIT) {
         regionCheck.hasOrders = true;
         if (inRegion) regionCheck.matched = true;
+        if (regionResult === 'unknown') regionCheck.unknown = true;
+        if (inRegion && !TARGET_RE.test(digits(row.phone))) regionCheck.missingPhone = true;
       }
       if (!inRegion) continue;
     }
@@ -279,6 +283,20 @@ async function eligibleTargets(db, template, { nowMs, startDate, regionCheck }) 
     }
   }
   if (!raw.length) return [];
+  // 문구별 1회 규칙은 유지하고, 같은 유튜브 초대장을 다른 공정에서 이미 받은 고객만 중복 제외한다.
+  if (isInterviewRule(template)) {
+    const prior = await loadInterviewHistory(db, template, today);
+    for (const row of prior) {
+      claimedHash.add(`${row.phone_hash}|${roundOf(row)}`);
+      if (row.order_id != null) claimedOrder.add(`${Number(row.order_id)}|${roundOf(row)}`);
+    }
+    if (regionCheck && prior.length) {
+      const reached = prior.filter(row => row.status === 'sent');
+      const due = raw.filter(t => t.due === today);
+      regionCheck.alreadyInvited = due.length > 0 && due.every(t => reached.some(row =>
+        row.phone_hash === phoneHash(t.phone) || Number(row.order_id) === t.orderId));
+    }
+  }
   const optouts = new Set(((await db.execute({ sql: 'SELECT phone_hash FROM sms_optouts', args: [] })).rows || []).map(row => row.phone_hash));
   const todayHash = new Set(((await db.execute({ sql: "SELECT DISTINCT phone_hash FROM sms_auto_sends WHERE kst_date = ? AND status <> 'failed'", args: [today] })).rows || []).map(row => row.phone_hash));
   const chain = template.auto_chain;
@@ -415,14 +433,19 @@ export async function runAutoSend(template, { db, provider, env = process.env, n
   // ⑦ 선점: 여러 행 INSERT 1번. 돌아온 행만 보낸다. (회차 round 포함, 모든 회차 대상을 한 번에)
   if (timeShort()) return { ...out, ran: true, reason: 'time' };
   // 이전에 통째 실패('failed')로 남은 행도 유일 인덱스를 잡고 있으므로, 다시 보낼 번호·주문의 실패 행만 먼저 지운다(2026-11-18 사장님 결정: 접수 0건 실패는 다시 대상). 그 실행의 실패 사유는 건너뜀 사유에 남아 있다.
-  await db.execute({ sql: `DELETE FROM sms_auto_sends WHERE template_id = ? AND status = 'failed' AND (phone_hash IN (${placeholders(sendList)}) OR order_id IN (${placeholders(sendList)}))`, args: [template.id, ...sendList.map(t => t.hash), ...sendList.map(t => t.orderId)] });
+  const interview = isInterviewRule(template);
+  // 후보 조회와 선점 사이에 다른 실행이 기록한 영구 거절도 보존한다.
+  const retryGuard = interview ? " AND COALESCE(reason, '') NOT IN ('080 수신거부', '수신번호 거절')" : '';
+  await db.execute({ sql: `DELETE FROM sms_auto_sends WHERE template_id = ? AND status = 'failed'${retryGuard} AND (phone_hash IN (${placeholders(sendList)}) OR order_id IN (${placeholders(sendList)}))`, args: [template.id, ...sendList.map(t => t.hash), ...sendList.map(t => t.orderId)] });
   const withKind = catchupPicked.length > 0; // 일괄 항목이 섞였을 때만 kind 칸을 넣는다(평소 항목은 NULL)
   const values = sendList.map(t => (withKind ? `(?, ?, ?, ?, ?, ?, 'claimed', ?, ${t.catchup ? "'catchup'" : 'NULL'})` : "(?, ?, ?, ?, ?, ?, 'claimed', ?)")).join(', ');
   const claimArgs = sendList.flatMap(t => [template.id, t.hash, t.phone.slice(-4), t.orderId, t.shipDate, today, t.round]);
-  const claimedRows = (await db.execute({
-    sql: `INSERT INTO sms_auto_sends (template_id, phone_hash, phone_last4, order_id, ship_date, kst_date, status, round${withKind ? ', kind' : ''}) VALUES ${values} ON CONFLICT DO NOTHING RETURNING id, phone_hash, round`,
-    args: claimArgs,
-  })).rows || [];
+  const claimedRows = interview
+    ? await claimInterview(db, template, sendList, today)
+    : (await db.execute({
+      sql: `INSERT INTO sms_auto_sends (template_id, phone_hash, phone_last4, order_id, ship_date, kst_date, status, round${withKind ? ', kind' : ''}) VALUES ${values} ON CONFLICT DO NOTHING RETURNING id, phone_hash, round`,
+      args: claimArgs,
+    })).rows || [];
   const byHash = new Map(sendList.map(t => [t.hash, t]));
   let active = claimedRows.map(row => ({ id: Number(row.id), target: byHash.get(row.phone_hash) })).filter(item => item.target);
   // 크론이 겹쳐 돌았을 때: 선점 뒤 오늘 합계가 상한을 넘으면 넘은 행은 지우고 보내지 않는다.
@@ -459,7 +482,14 @@ export async function runAutoSend(template, { db, provider, env = process.env, n
   for (const [partIndex, part] of parts.entries()) {
     if (stop) { partStatus.push('skipped'); continue; }
     await waitBeforePart(partIndex, { env, sleep }); // 앞 통이 먼저 도착하게 통 사이에 기다린다(마감 검사는 그 뒤)
-    if (tick() >= endAt) { partStatus.push('skipped'); stop = true; reason = '시간 초과'; continue; }
+    if (tick() >= endAt) {
+      // 한 통도 발송 요청하지 않은 초대장은 다음 실행에서 다시 확인한다. 일부 발송 뒤에는 선점을 유지한다.
+      if (interview && partIndex === 0) {
+        await db.execute({ sql: `DELETE FROM sms_auto_sends WHERE status = 'claimed' AND id IN (${placeholders(active)})`, args: active.map(item => item.id) });
+        return { ...out, claimed: 0, reason: 'time' };
+      }
+      partStatus.push('skipped'); stop = true; reason = '시간 초과'; continue;
+    }
     const messages = goodActive.map(item => {
       const message = { to: item.target.phone, text: partText(part, template, item.target.name), ...subjectOf(template) };
       if (part.image >= 0) message.fileId = fileIds[part.image];
@@ -761,6 +791,9 @@ export async function autoStatus(db, { id, nowMs = Date.now(), env = process.env
     enabled: template.auto_enabled && autoSettings(env).on,
     no_provider: !vendor || typeof vendor.sendEach !== 'function' || !from || !hasSolapiCredentials(),
     ata_backoff: backoff, sms_backoff: backoff,
+    ...(template.auto_repeat === 1 && (regionCheck.unknown || regionCheck.missingPhone || regionCheck.alreadyInvited)
+      ? { region_review: { date: today, unknown: !!regionCheck.unknown, missing_phone: !!regionCheck.missingPhone,
+        already_invited: !!regionCheck.alreadyInvited && !todayTargets && !sentToday } } : {}),
     ...(template.auto_repeat === 1 && regionCheck.hasOrders && !regionCheck.matched && !todayTargets && !sentToday
       ? { region_miss: { date: today, basis: addDays(today, -template.auto_days) } } : {}),
     failed_7d: failed7, auto_skip_reason: template.auto_skip_reason || '', cron_last_run: await cronLastRun(db), days: template.auto_days, start_date: template.auto_start_date || '',
