@@ -1,6 +1,5 @@
 // 문자 템플릿 등록 양식·내 문구 묶음의 순수 계산(화면 없음).
 import { IMAGE_MAX_EDGE, textInfo } from './sendPanelModel.js';
-import { autoEffective } from '../../../shared/smsAutoEffective.js';
 import { BMS_TEMPLATE_ID, bmsButtonsCheck, bmsTextError } from '../../../shared/smsBmsLimits.js';
 
 export { BMS_TEMPLATE_ID };
@@ -667,36 +666,6 @@ export function catchupPausedText(status) {
   if (!status?.catchup_paused) return '';
   const why = String(status.catchup_error || '').trim() || '사유를 알 수 없습니다';
   return `일괄 발송이 멈췄습니다: ${why}. 확인 후 다시 저장하면 이어서 보냅니다.`;
-}
-
-// 알림톡 템플릿 상세의 '자동 발송 조건' 한 줄: 조건 이름 · 회차(알림톡 갈래는 번호당 1회) · 보내는 시각 · 켜짐/꺼짐 · 이미 출고분 일괄 발송 예약 · 최근 7일 건수
-// entry = myTextSection 항목, status = resource=auto_status 응답(없으면 건수 칸을 뺀다)
-export function ataLinkLine(entry, status) {
-  const parts = autoConditionLine(entry).split(' · ').filter(Boolean).filter((text) => text !== '알림톡' && text !== '고객');
-  const when = parts.shift() || '';
-  const timeText = parts.length ? parts.join(' · ') : '';
-  const effective = autoEffective(status);
-  const catchup = entry.autoKind === AUTO_KIND && entry.autoCatchupAt && entry.autoAtaTemplate && entry.autoAtaTemplate !== BMS_TEMPLATE_ID
-    ? catchupLine(entry) : '';
-  return joinDot(when, timeText, '1회', effective.text, catchup, status ? `프로그램 처리 7일 ${autoCountLabel(status.sent_7d)}` : '', catchupPausedText(status));
-}
-
-export const autoCountLabel = (value) => value === undefined || value === null || value === '' || !Number.isFinite(Number(value)) ? '확인 못 함' : `${Number(value)}건`;
-export const autoTargetLabel = (status) => status?.enabled === false ? '오늘 대상 미리보기' : '오늘 남은 대상';
-
-// 현황 한 줄 (resource=auto_status 응답)
-export function autoStatusLine(status) {
-  if (!status) return '';
-  return joinDot(
-    autoEffective(status).text,
-    `${autoTargetLabel(status)} ${autoCountLabel(status.today_targets)}`,
-    `오늘 프로그램 처리 ${autoCountLabel(status.sent_today)}`,
-    `7일 프로그램 처리 ${autoCountLabel(status.sent_7d)}`,
-    `누적 프로그램 처리 ${autoCountLabel(status.sent_total)}`,
-    `확인 필요 ${autoCountLabel(status.uncertain_total)}`,
-    `마지막 ${shortDate(status.last_sent_date) || (status.last_sent_date === '' ? '없음' : '확인 못 함')}`,
-    catchupPausedText(status),
-  );
 }
 
 // 켜기 거절 이유(400 + reason) → 한 줄

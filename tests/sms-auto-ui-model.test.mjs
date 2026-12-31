@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  autoConditionLine, autoVariables, autoConfirmLine, autoStatusLine, buildSaveBody, ensureAutoSection, imageUrlsFromItem, myTextSection,
+  autoConditionLine, autoVariables, autoConfirmLine, buildSaveBody, ensureAutoSection, imageUrlsFromItem, myTextSection,
   formInitialFromItem, normalizeDays, testPhoneDigits, toggleRejectText, validateTextForm,
 } from '../src/components/smsconsole/smsTextTemplateFormModel.js';
 
@@ -16,17 +16,26 @@ test('저장 요청: 사진은 images 배열(최대 3), auto 는 일수 1~365', 
   assert.equal(validateTextForm({ name: 'a', body: '가', autoKind: 'ship_plus_days', days: '' }).reason, 'days');
 });
 
-test('카드 글: 조건 한 줄·현황 한 줄·켜기 거절 이유·확인 줄', () => {
+test('카드 글: 조건 한 줄·켜기 거절 이유·확인 줄', () => {
   const section = myTextSection([{ id: 1, name: 'A', body: 'x', image_count: 2, auto_kind: 'ship_plus_days', auto_days: 20, auto_enabled: false }, { id: 2, name: 'B', body: 'y', has_image: true }]);
   assert.equal(autoConditionLine(section.items[0]), '출고 완료 후 20일 뒤 · 오전 10시 · 고객');
   assert.equal(section.items[0].imageCount, 2);
   assert.equal(section.items[1].imageCount, 1);
   assert.equal(autoConditionLine(section.items[1]), '');
-  assert.equal(autoStatusLine({ enabled: true, today_targets: 0, sent_today: 3, sent_7d: 12, sent_total: 40, uncertain_total: 0, last_sent_date: '2026-11-20' }), '켜짐 · 오늘 남은 대상 0건 · 오늘 프로그램 처리 3건 · 7일 프로그램 처리 12건 · 누적 프로그램 처리 40건 · 확인 필요 0건 · 마지막 11/20');
-  assert.match(autoStatusLine({ enabled: false, today_targets: 2 }), /^꺼짐 · 오늘 대상 미리보기 2건 .*마지막 확인 못 함$/);
   assert.match(toggleRejectText('no_ad_prefix'), /\(광고\)/);
   assert.match(toggleRejectText('no_optout_080'), /080/);
   assert.equal(autoConfirmLine({ targets: 3, parts: 2, cost: 1500 }), '오늘 대상 3명 · 1명당 2통 · 예상 비용 1,500원');
+});
+
+test('문자 목록·상세는 오늘 실적만 표시하고 수동 문구는 집계하지 않는다', async () => {
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync(new URL('../src/components/smsconsole/SmsTemplateList.jsx', import.meta.url), 'utf8');
+  assert.match(source, /onLogChange=\{setDayLog\}/);
+  for (const compact of [' compact', '']) {
+    assert.ok(source.includes(`entry.autoKind ? <TodayDelivery log={dayLog} autoId={entry.id}${compact} /> : null`));
+    assert.ok(source.includes(`<TodayDelivery log={dayLog} catalogKey={item.id}${compact} />`));
+  }
+  assert.doesNotMatch(source, /today_targets|sent_today|sent_7d|sent_total|uncertain_total|last_sent_date|최근 7일/);
 });
 
 test('사진 여러 장 조회, 시험 번호, 발송 중 묶음에 자동 문구 칸 만들기', () => {

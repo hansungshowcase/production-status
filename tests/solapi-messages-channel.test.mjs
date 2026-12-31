@@ -123,4 +123,6 @@ test('키 없음 분기도 0으로 채운 matrix·hourly', async () => {
   assert.equal(r.body.matrix.staff.kakao.failed, 0);
   assert.equal(r.body.matrix.other.other.total, 0);
   assert.deepEqual(r.body.template_counts, {});
+  assert.equal(r.body.auto_template_counts, null);
+  assert.equal(r.body.catalog_counts, null);
 });

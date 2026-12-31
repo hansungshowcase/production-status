@@ -427,7 +427,8 @@ test('콘솔에서 켜 둔 고객용 자동 문구를 고객 그룹 끝에 붙�
   assert.equal(added.name, 'SNS 설비+2');
   assert.equal(added.policy.status, 'active');
   assert.equal(added.configuration.channel, '문자');
-  assert.match(added.timing, /오늘 2건 처리 \(프로그램 기록\)/);
+  assert.match(added.timing, /자동 발송/);
+  assert.doesNotMatch(added.timing, /프로그램 기록|오늘 2건/);
   assert.equal(added.sent_today, 2);
   assert.equal(added.recent.counts.total, 5);
   assert.equal(customer.length, 6);
@@ -471,12 +472,12 @@ test('콘솔 집계 조회 오류일 때 등록된 문구를 보존하고 0건�
   assert.equal(unknown.name, '문구');
   assert.equal(unknown.sent_today, null);
   assert.equal(unknown.recent.state, 'unavailable');
-  assert.match(unknown.timing, /오늘 처리 건수 확인 불가/);
+  assert.doesNotMatch(unknown.timing, /오늘 처리 건수/);
   assert.doesNotMatch(unknown.timing, /오늘 0건/);
   const [zero] = await loadConsoleAutoItems(makeDb(false), NOW, NOW.toISOString());
   assert.equal(zero.sent_today, 0);
   assert.equal(zero.recent.state, 'empty');
-  assert.match(zero.timing, /오늘 0건 처리/);
+  assert.doesNotMatch(zero.timing, /오늘 0건 처리/);
 });
 
 test('콘솔 자동 문구 현황에 배송 주소 지역 제한을 표시한다', async () => {

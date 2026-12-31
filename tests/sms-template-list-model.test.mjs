@@ -400,7 +400,8 @@ test('buildConditionSummary: 수동 문구·카탈로그 고객/직원·외부 �
   assert.equal(customerItem.whenSub, '생산중인 주문 대상');
   assert.equal(customerItem.whoMain, '제작 주문 고객');
   assert.equal(customerItem.howMain, '알림톡 · 13원');
-  assert.match(customerItem.howSub, /제작현황 · 최근 7일 12건/);
+  assert.match(customerItem.howSub, /제작현황/);
+  assert.doesNotMatch(customerItem.howSub, /7일|12건/);
 
   const staffItem = buildConditionSummary({
     id: 'i1',
@@ -439,7 +440,7 @@ test('buildConditionSummary: 수동 문구·카탈로그 고객/직원·외부 �
   assert.equal(extMake.whenMain, '매일 11:59');
   assert.equal(extMake.whoMain, '리뷰 대상 고객');
   assert.equal(extMake.howMain, '알림톡 · 13원');
-  assert.equal(extMake.howSub, '메이크 · 최근 7일 0건');
+  assert.equal(extMake.howSub, '메이크');
   assert.ok(extMake.tags.includes('메이크 시나리오: 리뷰 카톡발송'));
   assert.ok(extMake.tags.includes('광고성 문구 (수신동의·표기 적용)'));
   assert.ok(extMake.tags.includes('꺼짐 상태 (자동화 꺼져 있음)'));

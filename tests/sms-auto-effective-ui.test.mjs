@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { autoEffective, autoLightClass } from '../shared/smsAutoEffective.js';
-import { autoTargetText, autoStatusLine } from '../src/components/smsconsole/smsTextTemplateFormModel.js';
+import { autoTargetText } from '../src/components/smsconsole/smsTextTemplateFormModel.js';
 import { itemLight } from '../src/components/smsconsole/smsTemplateListModel.js';
 
 test('autoEffective: 상태 없음·꺼짐·정상', () => {
@@ -44,12 +44,6 @@ test('autoTargetText: 종류별 실제 조건', () => {
   assert.match(autoTargetText({ autoKind: 'process_completed', autoStep: '조립' }), /^조립 공정 완료 시각이 기록된 주문/);
   assert.equal(autoTargetText({ autoKind: '' }), '');
   assert.equal(autoTargetText(null), '');
-});
-
-test('autoStatusLine: 실제 판정 글자가 앞에 온다', () => {
-  assert.ok(autoStatusLine({ enabled: true, no_provider: true }).startsWith('켜짐(막힘: 발송 업체 설정 없음) · 오늘 남은 대상 확인 못 함'));
-  assert.ok(autoStatusLine({ enabled: false }).startsWith('꺼짐 · '));
-  assert.equal(autoStatusLine(null), '');
 });
 
 test('itemLight: 테스트 기록만, 메이크 수집 결과 없음·있음', () => {

@@ -466,7 +466,6 @@ export async function loadConsoleAutoItems(db, now, checkedAt) {
         autoCopyTo: String(row.auto_copy_to || ''),
       };
       const sent = counts ? counts.get(Number(row.id)) || { d7: 0, today: 0 } : null;
-      const todaySummary = sent ? `오늘 ${sent.today}건 처리` : '오늘 처리 건수 확인 불가';
       const channel = consoleChannel(row);
       const timeText = sendTimeLabel(entry.autoSendTime);
       const skipReason = String(row.auto_skip_reason || '').trim();
@@ -499,7 +498,7 @@ export async function loadConsoleAutoItems(db, now, checkedAt) {
         console_template_id: Number(row.id),
         trigger: autoConditionLine(entry) || '콘솔에서 정한 조건',
         target: autoTargetText(entry) || '고객',
-        timing: `${timeText ? `${timeText} · ` : ''}콘솔 자동 발송 · ${todaySummary} (프로그램 기록)${statusNote}`,
+        timing: `${timeText ? `${timeText} · ` : ''}자동 발송${statusNote}`,
         policy: policy('active'),
         configuration: config,
         checked_at: checkedAt,

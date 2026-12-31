@@ -598,3 +598,102 @@ test('건별 내역 없는 예약 요청은 최종 성공·실패 0건으로 단
   const { response } = await call({}, { fetchOpts: { groups: [SLIM('GSCHEDULE01', { status: 'SCHEDULED' })] } });
   assert.equal(response.body.groups[0].final_counts, null);
 });
+
+function autoRow(templateId, groupIds, status = 'sent', date = '2026-11-11') {
+  return { template_id: templateId, group_ids: groupIds, status, kst_date: date };
+}
+
+test('자동 문구 ID 별 오늘 실제 최종 건수는 중복 DB 행·대체 발송·다른 보기와 무관하게 센다', async () => {
+  const templateId = 'KA01TP-example';
+  const fallbackGroup = 'GAUTO1111111';
+  const failedGroup = 'GAUTO2222222';
+  const pendingGroup = 'GAUTO3333333';
+  const midnightGroup = 'GAUTO4444444';
+  const messages = [
+    msg({ groupId: fallbackGroup, type: 'ATA', statusCode: '3040', kakaoOptions: { templateId } }),
+    msg({ groupId: fallbackGroup, type: 'LMS', replacement: true, dateCreated: '2026-11-11T02:00:05.000Z' }),
+    msg({ groupId: failedGroup, statusCode: '3040' }),
+    msg({ groupId: pendingGroup, type: 'ATA', statusCode: '3000', kakaoOptions: { templateId } }),
+    msg({ groupId: midnightGroup, dateCreated: '2026-11-10T15:00:00.000Z' }), // KST 자정, 선점은 전날
+    msg({ type: 'ATA', kakaoOptions: { templateId } }), // 같은 카카오 템플릿이지만 자동 문구 귀속 정보 없음
+    msg({ groupId: midnightGroup, dateCreated: '2026-11-10T14:59:59.999Z' }), // 전날 실제 기록
+  ];
+  const rows = [
+    autoRow(7, JSON.stringify([fallbackGroup, failedGroup, pendingGroup])),
+    autoRow('7', JSON.stringify([fallbackGroup, failedGroup, pendingGroup]), 'failed'), // 동일 발송 묶음의 여러 대상 DB 행
+    autoRow(7, JSON.stringify([midnightGroup]), 'sent', '2026-11-10'),
+    autoRow(8, '["GOLD11111111"]', 'sent', '2026-11-10'), // 전날 그룹은 오늘 미연결로 보지 않는다
+  ];
+  const groups = [
+    SLIM(fallbackGroup, { count: { total: 2, sentTotal: 2, sentSuccess: 1, sentFailed: 1, sentReplacement: 1 } }),
+    SLIM(failedGroup, { count: { total: 1, sentTotal: 1, sentFailed: 1 } }),
+    SLIM(pendingGroup, { status: 'SENDING', count: { total: 1, sentTotal: 1, sentPending: 1 } }),
+    SLIM(midnightGroup, { count: { total: 1, sentTotal: 1, sentSuccess: 1 } }),
+  ];
+  const seen = [];
+  const db = { async execute(query) {
+    seen.push(query);
+    return { rows: query.sql.includes('FROM sms_auto_sends') ? rows : [] };
+  } };
+  const args = { messages, fetchOpts: { groups }, db };
+  const { response } = await call({}, args);
+  const expected = { 7: { total: 4, success: 2, pending: 1, failed: 1, replaced: 1 } };
+  assert.deepEqual(response.body.auto_template_counts, expected);
+  const query = seen.find(q => q.sql.includes('FROM sms_auto_sends'));
+  assert.deepEqual(query.args, ['2026-11-11', '2026-11-10', '2026-11-11', '2026-11-10']);
+  assert.match(query.sql, /COALESCE\(reason, ''\) <> 'make_migrated'/);
+  assert.match(query.sql, /FROM sms_event_sends/);
+  const { response: scoped } = await call({ view: 'messages', audience: 'staff', channel: 'kakao', status: 'failed', page: '3' }, args);
+  assert.equal(scoped.body.items.length, 0);
+  assert.deepEqual(scoped.body.auto_template_counts, expected);
+  assert.doesNotMatch(JSON.stringify(response.body.auto_template_counts), /GAUTO/);
+});
+
+test('자동 문구의 오늘 미연결 시도 및 모호한 그룹은 확인 불가, 전날 빈 값은 제외', async () => {
+  const gid = 'GAMBIGUOUS01';
+  const justKnown = 'GVALID000001';
+  const messages = [msg({ groupId: gid }), msg({ groupId: justKnown })];
+  const groups = [gid, justKnown].map(groupId => SLIM(groupId, { count: { total: 1, sentTotal: 1, sentSuccess: 1 } }));
+  const rows = [
+    autoRow(10, JSON.stringify([gid])), autoRow(11, JSON.stringify([gid])), // 서로 다른 문구
+    autoRow(12, null, 'sent'), autoRow(13, '[]', 'failed'), autoRow(14, '{bad', 'claimed'),
+    autoRow(15, '["GMISSING0001"]', 'uncertain'),
+    autoRow(16, JSON.stringify([justKnown, null])), // 일치한 건도 있으나 연결 정보 일부 결손
+    autoRow(17, null, 'sent', '2026-11-10'),
+  ];
+  const db = { async execute(query) { return { rows: query.sql.includes('FROM sms_auto_sends') ? rows : [] }; } };
+  const { response } = await call({ view: 'messages' }, { messages, fetchOpts: { groups }, db });
+  const counts = response.body.auto_template_counts;
+  for (const id of [10, 11, 12, 13, 14, 15]) {
+    assert.deepEqual(counts[id], { total: 0, success: 0, pending: 0, failed: 0, replaced: 0, partial: true });
+  }
+  assert.deepEqual(counts[16], { total: 1, success: 1, pending: 0, failed: 0, replaced: 0, partial: true });
+  assert.equal(Object.hasOwn(counts, '17'), false);
+  assert.equal(response.body.counts.all.success, 2);
+});
+
+test('자동 문구 그룹 연결 조회 실패시 건별 내역 유지, 자동 문구 건수는 미확인', async () => {
+  const db = { async execute(query) {
+    if (query.sql.includes('FROM sms_auto_sends')) throw new Error('lookup failed');
+    return { rows: [] };
+  } };
+  const { response } = await call({ view: 'messages' }, { messages: [msg()], db });
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.auto_template_counts, null);
+  assert.equal(response.body.counts.all.success, 1);
+});
+
+test('자동 문구 건수는 메시지 일부 조회 및 그룹 결손 대기 상태를 부분 결과로 표시', async () => {
+  const gid = 'GAUTOPARTIAL1';
+  const m = msg({ groupId: gid, statusCode: '3000' });
+  const db = { async execute(query) {
+    return { rows: query.sql.includes('FROM sms_auto_sends') ? [autoRow(21, JSON.stringify([gid]))] : [] };
+  } };
+  const { response } = await call({}, { messages: [m], db });
+  assert.equal(response.body.auto_template_counts[21].partial, true); // 그룹 메타데이터를 확인 못한 대기 메시지
+  clearSolapiMessageCache(); clearSolapiGroupCache();
+  const pages = [1, 2, 3].map(n => ({ messageList: { [m.messageId]: m }, nextKey: `key${n}` }));
+  const { response: partial } = await call({}, { db, fetchOpts: { pages } });
+  assert.equal(partial.body.partial, true);
+  assert.equal(partial.body.auto_template_counts[21].partial, true);
+});

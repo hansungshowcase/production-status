@@ -3,7 +3,7 @@ import { getDb } from './_lib/db.js';
 import { validKstDate } from './_lib/customerNotificationHistory.js';
 import { rateLimitCheck } from './_lib/rateLimit.js';
 import {
-  PAGE_SIZES, buildGroups, buildItems, countItems, countSenders, countTypes, fetchSolapiDay, hasSolapiCredentials, paginate,
+  PAGE_SIZES, buildGroups, buildItems, countCatalogDeliveries, countItems, countSenders, countTypes, fetchSolapiDay, hasSolapiCredentials, paginate,
   typeMatches,
 } from './_lib/solapiMessageLog.js';
 import { kindOfType } from '../shared/smsConsole.js';
@@ -16,6 +16,7 @@ const VIEWS = new Set(['messages', 'groups']);
 const GROUP_STATUSES = new Set(['all', 'COMPLETE', 'SENDING', 'PENDING', 'SCHEDULED', 'FAILED']);
 
 const CHANNELS = new Set(['all', 'sms', 'kakao']);
+const AUTO_ATTEMPT_STATES = new Set(['sent', 'failed', 'claimed', 'uncertain']);
 
 function buildMatrix(items) {
   const blank = () => ({ total: 0, success: 0, pending: 0, failed: 0, replaced: 0 });
@@ -68,6 +69,68 @@ function countTemplates(items) {
       }
     }
   }
+  return Object.fromEntries(byId);
+}
+
+// 한 발송 그룹은 같은 자동 문구의 여러 대상 행 및 여러 통에 걸쳐 저장될 수 있다.
+// 그룹 ID로만 연결하고, 서로 다른 문구 ID가 같은 그룹을 가리키면 귀속을 확정하지 않는다.
+function indexAutoGroups(rows, date) {
+  if (!Array.isArray(rows)) return null;
+  const programGroupIds = new Set();
+  const ownersByGroup = new Map();
+  const expectedGroups = new Set();
+  const partialIds = new Set();
+  for (const row of rows) {
+    const id = String(row.template_id ?? '');
+    const validId = /^[1-9]\d{0,18}$/.test(id);
+    const todayAttempt = validId && row.kst_date === date && AUTO_ATTEMPT_STATES.has(row.status);
+    let groups;
+    try { groups = JSON.parse(row.group_ids || '[]'); } catch { groups = null; }
+    if (!Array.isArray(groups)) groups = [];
+    const validGroups = groups.filter(gid => typeof gid === 'string' && /^[\w-]{1,64}$/.test(gid));
+    if (todayAttempt && (validGroups.length === 0 || validGroups.length !== groups.length)) partialIds.add(id);
+    for (const gid of validGroups) {
+      programGroupIds.add(gid);
+      if (!validId) continue;
+      if (!ownersByGroup.has(gid)) ownersByGroup.set(gid, new Set());
+      ownersByGroup.get(gid).add(id);
+      if (todayAttempt) expectedGroups.add(gid);
+    }
+  }
+  return { programGroupIds, ownersByGroup, expectedGroups, partialIds };
+}
+
+function countAutoTemplates(items, links, groups, partial) {
+  if (!links) return null;
+  const byId = new Map();
+  const groupMap = new Map(groups.map(group => [group.group_id, group]));
+  const observedGroups = new Set();
+  const rowFor = id => {
+    if (!byId.has(id)) byId.set(id, emptyCounts());
+    return byId.get(id);
+  };
+  for (const item of items) {
+    const owners = links.ownersByGroup.get(item.group_id);
+    if (!owners) continue;
+    observedGroups.add(item.group_id);
+    if (owners.size !== 1) {
+      for (const id of owners) rowFor(id).partial = true;
+      continue;
+    }
+    const [id] = owners;
+    const row = rowFor(id);
+    row.total += 1;
+    row[item.status] += 1;
+    if (item.replacement) row.replaced += 1;
+    const group = groupMap.get(item.group_id);
+    if (partial || !group?.final_counts || (group.inferred && item.status === 'pending')) row.partial = true;
+  }
+  for (const gid of links.expectedGroups) {
+    if (!observedGroups.has(gid)) {
+      for (const id of links.ownersByGroup.get(gid)) rowFor(id).partial = true;
+    }
+  }
+  for (const id of links.partialIds) rowFor(id).partial = true;
   return Object.fromEntries(byId);
 }
 
@@ -170,7 +233,8 @@ export async function handleSolapiMessages(req, res, { db, fetchImpl, rateLimitC
     return res.json({
       ...base, configured: false, channel, matrix: buildMatrix([]), hourly: buildHourly([]),
       counts: { all: emptyCounts(), customer: emptyCounts(), staff: emptyCounts(), other: emptyCounts() },
-      template_counts: {}, filtered_counts: view === 'messages' ? emptyCounts() : null,
+      template_counts: {}, auto_template_counts: null, catalog_counts: null,
+      filtered_counts: view === 'messages' ? emptyCounts() : null,
       group_counts: { all: 0, customer: 0, staff: 0, other: 0 },
       types: [], senders: [], pagination: { page: 1, page_size: pageSize, total_items: 0, total_pages: 0 },
       items: [], groups: [], group_map: {},
@@ -183,11 +247,12 @@ export async function handleSolapiMessages(req, res, { db, fetchImpl, rateLimitC
   let groupResult = null;
   let manualRes = null;
   let autoRes = null;
+  const previousDate = new Date(Date.parse(`${date}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
   try {
     [solapi, { rows }, groupResult, manualRes, autoRes] = await Promise.all([
       fetchSolapiDay(date, { fetchImpl, nowMs: now }).catch(error => { throw Object.assign(new Error('Solapi lookup failed'), { cause: error }); }),
       database.execute({
-        sql: `SELECT milestone, recipient_name, order_id, message_subject, provider_msgid, to_phone
+        sql: `SELECT milestone, recipient_name, order_id, message_subject, provider_msgid, to_phone, status
                 FROM notification_log
                WHERE (created_at AT TIME ZONE 'Asia/Seoul')::date = ?::date`,
         args: [date],
@@ -201,9 +266,11 @@ export async function handleSolapiMessages(req, res, { db, fetchImpl, rateLimitC
         args: [date],
       }).catch(() => null),
       database.execute({
-        sql: `SELECT group_ids FROM sms_auto_sends WHERE kst_date = ? AND group_ids IS NOT NULL
-              UNION ALL SELECT group_ids FROM sms_event_sends WHERE kst_date = ? AND group_ids IS NOT NULL`,
-        args: [date, date],
+        sql: `SELECT template_id, kst_date, status, group_ids FROM sms_auto_sends
+               WHERE kst_date IN (?, ?) AND COALESCE(reason, '') <> 'make_migrated'
+              UNION ALL SELECT template_id, kst_date, status, group_ids FROM sms_event_sends
+               WHERE kst_date IN (?, ?) AND COALESCE(reason, '') <> 'make_migrated'`,
+        args: [date, previousDate, date, previousDate],
       }).catch(() => null),
     ]);
   } catch (error) {
@@ -216,13 +283,8 @@ export async function handleSolapiMessages(req, res, { db, fetchImpl, rateLimitC
   const slimGroups = groupResult?.groups || null;
   const groupSources = new Map((slimGroups || []).filter(g => g.groupId).map(g => [g.groupId, groupSource(g.appId)]));
   const manualGroupIds = manualRes ? new Set((manualRes.rows || []).map(row => String(row.group_id))) : null;
-  let programGroupIds = null;
-  if (autoRes) {
-    programGroupIds = new Set();
-    for (const row of autoRes.rows || []) {
-      try { const ids = JSON.parse(row.group_ids || '[]'); if (Array.isArray(ids)) ids.forEach(id => id && programGroupIds.add(String(id))); } catch { /* 깨진 값은 건너뜀 */ }
-    }
-  }
+  const autoLinks = indexAutoGroups(autoRes?.rows, date);
+  const programGroupIds = autoLinks?.programGroupIds || null;
   const failedGroupIds = new Set((slimGroups || []).filter(g => g.groupId && String(g.status).toUpperCase() === 'FAILED' && g.count?.sentTotal === 0).map(g => g.groupId)); // 그룹이 FAILED 이고 나간 건수가 0이면 그 그룹 메시지는 실패로 센다
   const everything = buildItems(solapi.messages, rows || [], { nowMs: now, groupSources, manualGroupIds, programGroupIds, failedGroupIds });
   const matrix = buildMatrix(everything);
@@ -238,6 +300,7 @@ export async function handleSolapiMessages(req, res, { db, fetchImpl, rateLimitC
   let allGroups = [...providerGroups, ...inferredGroups]
     .sort((a, b) => Date.parse(b.created_at || '') - Date.parse(a.created_at || ''));
   attachGroupResults(allGroups, everything, byAudience, solapi.partial);
+  const autoTemplateCounts = countAutoTemplates(everything, autoLinks, allGroups, solapi.partial);
   const scopedAudiences = new Map();
   if (channel !== 'all') {
     for (const item of all) {
@@ -283,7 +346,8 @@ export async function handleSolapiMessages(req, res, { db, fetchImpl, rateLimitC
     ...base, checked_at: solapi.checked_at || base.checked_at,
     partial: solapi.partial, groups_partial: !slimGroups || groupResult.partial === true || inferredGroups.length > 0,
     channel, matrix, hourly,
-    counts, template_counts: countTemplates(everything), filtered_counts: filteredCounts,
+    counts, template_counts: countTemplates(everything), auto_template_counts: autoTemplateCounts,
+    catalog_counts: countCatalogDeliveries(everything, rows || []), filtered_counts: filteredCounts,
     group_counts, types, senders, pagination,
     items: view === 'groups' ? [] : pageRows,
     groups: view === 'groups' ? pageRows : [],

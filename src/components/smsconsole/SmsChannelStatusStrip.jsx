@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { getKstToday } from '../../utils/dateUtils.js';
 import { fetchSolapiMessages } from '../../api/solapiMessages.js';
 import { clearSmsConsoleClientCache, fetchSmsConsole } from '../../api/smsConsole.js';
 import { SOLAPI_HEALTH_REASONS } from '../../../shared/solapiHealthText.js';
@@ -84,18 +85,26 @@ export default function SmsChannelStatusStrip({
     return () => document.removeEventListener('visibilitychange', onChange);
   }, []);
 
+  const today = getKstToday();
   useEffect(() => {
     if (!active || !visible) return undefined;
     const refresh = loadedOnceRef.current;
     loadedOnceRef.current = true;
     load(false, refresh);
     const timer = setInterval(() => { load(false, true); }, REFRESH_MS);
-    return () => clearInterval(timer);
-  }, [active, visible, load]);
+    // 한국시간 자정에 전날 결과를 비우고 새 날짜로 다시 조회한다.
+    const midnight = Date.parse(`${today}T00:00:00+09:00`) + 86400000;
+    const reset = setTimeout(() => {
+      setLog({ data: null, error: '' });
+      callbacksRef.current.onLogChange?.(undefined);
+    }, Math.max(0, midnight - Date.now()) + 50);
+    return () => { clearInterval(timer); clearTimeout(reset); };
+  }, [active, visible, load, today]);
 
-  const summary = summarizeChannelLog(log.data, chKey);
+  const day = log.data?.date === today ? log.data : null;
+  const summary = summarizeChannelLog(day, chKey);
   const configured = overview.data ? overview.data.configured !== false : true;
-  const logConfigured = log.data ? log.data.configured !== false : true;
+  const logConfigured = day?.configured !== false;
   const balance = balanceState(overview.data?.balance);
   const band = overview.error ? '' : healthBandText(overview.data?.solapi_health);
   const logIncomplete = Boolean(log.data?.partial || log.data?.stale || (log.data?.groups_partial && summary.pending));
@@ -145,7 +154,7 @@ export default function SmsChannelStatusStrip({
                 </button>
               ))}
             </div>
-          ) : !loading && autoStats && log.data && logConfigured && !log.error && !logIncomplete && overview.data && configured && !overview.error && !band ? (
+          ) : !loading && autoStats && day && logConfigured && !log.error && !logIncomplete && overview.data && configured && !overview.error && !band ? (
             <div className="scss-issue-ok">확인된 발송 이슈 없음</div>
           ) : (
             <p className="scss-muted">{autoStatusError || log.error || overview.error || logIncomplete || !logConfigured ? '일부 상태를 확인하지 못했습니다.' : '이슈 확인 중…'}</p>
@@ -168,7 +177,7 @@ export default function SmsChannelStatusStrip({
               <p className="scss-err">{log.error}</p>
             ) : !logConfigured ? (
               <p className="scss-muted">쏠라피 연결 전</p>
-            ) : !log.data ? (
+            ) : !day ? (
               <p className="scss-muted">불러오는 중…</p>
             ) : (
               <>

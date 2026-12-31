@@ -27,7 +27,7 @@ test('사이드바 메뉴(템플릿 기본·보내기·발송 내역·고객/직
   assert.match(pageSource, /<SolapiMessageLog[\s>]/);
   assert.match(pageSource, /<CustomerSmsPanel\b[^>]*\bonOpenLog=/);
   // 고객 메뉴: 고객 자동 문자 등록 현황(고객 대상만) + 발송 내역, 직원 메뉴: 직원 대상만
-  assert.match(pageSource, /id="sms-history-audience-panel-customer"[\s\S]*<NotificationOverview group="customer" \/>[\s\S]*<CustomerSmsPanel\b[^>]*\bonOpenLog=/);
+  assert.match(pageSource, /id="sms-history-audience-panel-customer"[\s\S]*<NotificationOverview group="customer" active=\{state\.menu === 'customer' && customerPanel === 'overview'\} \/>[\s\S]*<CustomerSmsPanel\b[^>]*\bonOpenLog=/);
   assert.match(pageSource, /id="sms-history-audience-panel-employee"[\s\S]*<NotificationOverview group="internal" \/>/);
   assert.doesNotMatch(pageSource, /<NotificationOverview\s*\/>/);
   // 직원 발송내역은 미니멀 패널(이름 버튼 + 그날 문자, 2026-11-11 장부 25)

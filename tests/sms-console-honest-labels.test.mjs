@@ -127,6 +127,25 @@ test('알림톡 카드: 이름과 상태 사이에 공백이 있고 연결된 �
   assert.match(src, /linkedTextEntries\(textItems, item\.id\)/);
 });
 
+test('알림톡·브랜드메시지·외부 문구는 목록과 상세에 오늘 발송 결과만 표시한다(소스 확인)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/components/smsconsole/KakaoTemplateManager.jsx', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../src/components/smsconsole/KakaoTemplateManager.css', import.meta.url), 'utf8');
+  assert.equal((src.match(/<TodayDelivery\b/g) || []).length, 6);
+  assert.match(src, /<TodayDelivery log=\{dayLog\} templateId=\{item\.id\} compact \/>/);
+  assert.match(src, /<TodayDelivery log=\{dayLog\} templateId=\{selected\.id\} onOpenLog=\{onOpenLog\} \/>/);
+  for (const key of ['autoId', 'catalogKey']) {
+    assert.match(src, new RegExp(`<TodayDelivery log=\\{dayLog\\} ${key}=\\{entry\\.id\\} compact \\/>`));
+    assert.match(src, new RegExp(`<TodayDelivery log=\\{dayLog\\} ${key}=\\{entry\\.id\\} \\/>`));
+  }
+  assert.doesNotMatch(src, /stl-cond-kpis|ktm-linked-kpis|stl-last-sent|autoCountLabel|autoTargetLabel|templateDeliveryStats|오늘 처리|최근 처리일|최근 7일 성공|누적 처리/);
+  assert.doesNotMatch(css, /ktm-results|ktm-rule-kpis|ktm-linked-kpis|stl-cond-kpis/);
+  assert.match(src, /일괄 발송만 멈춤/);
+  assert.match(src, /catchupPausedText\(st\)/);
+  assert.match(src, /최근 7일 발송 시도/);
+  assert.match(src, /deleteDecision\(item, usage\)/);
+});
+
 test('콘솔 UI·리뷰 캠페인에 사용자 노출 메이크/Make 문구가 남지 않는다', async () => {
   const { readFileSync } = await import('node:fs');
   const files = [

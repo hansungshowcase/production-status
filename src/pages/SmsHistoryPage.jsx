@@ -205,7 +205,7 @@ export default function SmsHistoryPage() {
                 role="tabpanel"
                 aria-labelledby="sms-history-customer-tab-overview"
               >
-                <NotificationOverview group="customer" />
+                <NotificationOverview group="customer" active={state.menu === 'customer' && customerPanel === 'overview'} />
               </section>
               <section
                 className={`sms-history-workspace-panel sms-history-workspace-panel--history ${customerPanel === 'history' ? 'is-active' : ''}`}

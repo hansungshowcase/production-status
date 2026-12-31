@@ -70,7 +70,9 @@ test('규칙 기본 행은 전체 대상을 보이고 조건과 최근 결과는
   assert.match(componentSource, /자세히 보기/);
   assert.match(componentSource, /<dt>언제 보내나<\/dt>/);
   assert.match(componentSource, /<dt>최근 결과<\/dt>/);
-  assert.match(componentSource, /한국시간 최근 \$\{days\}일 · 프로그램 처리/);
+  assert.doesNotMatch(componentSource, /프로그램 처리/);
+  assert.match(componentSource, /!isConsoleAuto && item\.id/);
+  assert.match(componentSource, /<TodayDelivery log=\{dayLog\} autoId=\{item\.console_template_id\} compact \/>/);
   assert.match(componentSource, /recentTotal === null \? `\$\{days\}일 확인 불가`/);
   assert.match(componentSource, /item\.id !== 'console_disabled_recent'/);
   assert.match(componentSource, /<dt>발송 시간<\/dt>/);

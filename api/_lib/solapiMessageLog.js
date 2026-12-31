@@ -4,7 +4,7 @@ import { matchReviewCampaign } from './customerReviewCampaigns.js';
 import { INTERNAL_ALERT_CONTACTS, assemblyWorkerPhone } from './internalProductionAlerts.js';
 import { ALERT_ROUTES, canonicalAlertRecipientName } from './alertRoutes.js';
 import { DELIVERY_ALERT_ADMIN_PHONE } from './solapiDeliveryMonitor.js';
-import { classify, SENDERS, UNCLASSIFIED } from '../../shared/smsTemplateKinds.js';
+import { CATALOG_KINDS, classify, externalByKey, SENDERS, UNCLASSIFIED } from '../../shared/smsTemplateKinds.js';
 
 const SOLAPI_URL = 'https://api.solapi.com/messages/v4/list';
 const DAY_MS = 86400000;
@@ -217,14 +217,17 @@ const EXTERNAL_TOPICS = [
 ];
 export const SOURCE_NAMES = { AUTO: '쏠라피 자동화', COMM: '스마트스토어 연동', API: '다른 API 프로그램', APP: '쏠라피 앱' };
 // 우리 기록에 없는 발송의 보낸 곳: 문구 표(메이크 등)에서 찾은 이름. 못 찾으면 null.
-function externalSender(entry, source = null) {
+function externalClassification(entry, source = null) {
   const { orig, final } = entry;
   const review = matchReviewCampaign(orig) || matchReviewCampaign(final);
-  const found = classify({
+  return classify({
     type: orig.type, templateId: orig.kakaoOptions?.templateId || final.kakaoOptions?.templateId,
     subject: orig.subject ?? final.subject, text: orig.text ?? final.text,
     reviewId: review ? review.id : undefined, source, customFields: orig.customFields,
   });
+}
+
+function externalSender(entry, source = null, found = externalClassification(entry, source)) {
   // 제작현황 문구 판정은 여기서 쓰지 않는다(우리 기록과 맞은 것만 제작현황). 외부 문구 표에서 찾은 것만 이름으로 쓴다.
   return String(found.key || '').startsWith(`${UNCLASSIFIED}/`) || found.sender === SENDERS.program ? null : (found.sender || null);
 }
@@ -267,6 +270,49 @@ function sourceOf(groupSources, groupId) {
 }
 const nullable = value => (value == null || value === '' ? null : String(value));
 
+// 기본 알림은 쏠라피 ID로 대조한 기록만 인정한다. 문구가 비슷한 직접·자동 발송은 합산하지 않는다.
+function catalogKey(milestone) {
+  if (!milestone) return null;
+  if (/^rescheduled:/.test(milestone)) return 'customer_rescheduled';
+  if (['internal_assembly_daily', 'internal_packing_due'].includes(milestone)) return 'internal_overdue_packing';
+  if (milestone === 'sms_delivery_final_failure_admin_alert') return 'sms_delivery_block_admin_alert';
+  if (Object.hasOwn(CATALOG_KINDS, 'customer_' + milestone)) return 'customer_' + milestone;
+  return Object.hasOwn(CATALOG_KINDS, milestone) ? milestone : null;
+}
+
+export function countCatalogDeliveries(items, rows) {
+  const result = new Map();
+  const matched = new Set();
+  const countsFor = key => {
+    if (!result.has(key)) result.set(key, blankCount());
+    return result.get(key);
+  };
+  for (const item of items) {
+    if (!item.catalog_key) continue;
+    const counts = countsFor(item.catalog_key);
+    if (item.catalog_unverified) { counts.partial = true; continue; }
+    counts.total += 1;
+    counts[item.status] += 1;
+    if (item.replacement) counts.replaced += 1;
+    for (const id of [item.message_id, item.original_message_id]) {
+      if (id) matched.add(item.catalog_key + '/' + id);
+    }
+    if (item.group_id) {
+      // 여러 수신자가 공유하는 요청 ID만으로 다른 수신자까지 일치했다고 판단하지 않는다.
+      const key = item.catalog_key + '/' + item.group_id + '/';
+      matched.add(key + item.to);
+      matched.add(key);
+    }
+  }
+  for (const row of rows) {
+    const key = catalogKey(row.milestone);
+    if (!key || !['success', 'failed', 'uncertain'].includes(row.status)) continue;
+    const id = key + '/' + String(row.provider_msgid || '').trim();
+    if (!matched.has(id) && !matched.has(id + '/' + maskCustomerPhone(row.to_phone))) countsFor(key).partial = true;
+  }
+  return Object.fromEntries(result);
+}
+
 export function buildItems(messages, dbRows = [], { nowMs = Date.now(), groupSources = null, manualGroupIds = null, programGroupIds = null, failedGroupIds = null } = {}) {
   const index = buildDbIndex(dbRows);
   const items = collapseReplacements(messages).map(entry => {
@@ -279,8 +325,15 @@ export function buildItems(messages, dbRows = [], { nowMs = Date.now(), groupSou
     const originLabel = isManual ? '보내기 화면' : (isProgram ? SENDERS.program : '');
     const kind = classifyAudience(entry, dbRow, source, { originLabel });
     const state = entryStatus(entry, nowMs, failedGroupIds);
+    const external = !isManual && !isProgram ? externalClassification(entry, source) : null;
+    const catalog = externalByKey(external?.key);
+    const key = catalogKey(dbRow?.milestone) || catalog?.key;
+    const fields = orig.customFields || {};
+    const commerce = source === 'COMM' || fields.storeId || fields.store_id || fields.productOrderId;
+    const unverified = catalog && !catalog.match.templateId
+      && (!manualGroupIds || !programGroupIds || (catalog.sender === SENDERS.commerce && !commerce));
     const senderLabel = isManual ? '보내기 화면'
-      : isProgram ? SENDERS.program : (externalSender(entry, source) || SOURCE_NAMES[source] || SENDERS.unknown);
+      : isProgram ? SENDERS.program : (externalSender(entry, source, external) || SOURCE_NAMES[source] || SENDERS.unknown);
     const replacedReason = replaced ? (safeText(orig.reason || null) || (codeOf(orig) ? classifyStatus(orig).status_label : null)) : null;
     let subject = safeText(final.subject ?? dbRow?.message_subject ?? null);
     let text = safeText(final.text);
@@ -289,7 +342,8 @@ export function buildItems(messages, dbRows = [], { nowMs = Date.now(), groupSou
     const logs = (final.log?.length ? final.log : orig.log) || [];
     return {
       message_id: final.messageId, original_message_id: replaced ? orig.messageId : null, group_id: groupId || null, created_at: orig.dateCreated || null,
-      audience: kind.audience, category: kind.category,
+      audience: kind.audience, category: kind.category, ...(key ? { catalog_key: key } : {}),
+      ...(unverified ? { catalog_unverified: true } : {}),
       recipient_name: kind.name ? safeText(kind.name) : null,
       to: maskCustomerPhone(final.to) || '', from: maskCustomerPhone(final.from) || '',
       type: final.type, type_label: replaced ? `${typeLabel(orig.type)} → ${typeLabel(final.type)}` : typeLabel(final.type),

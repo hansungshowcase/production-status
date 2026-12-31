@@ -1,0 +1,44 @@
+.today-delivery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px 10px;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  color: #4e5968;
+  background: #f2f4f6;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.today-delivery--success { color: #116438; background: #eaf9ef; }
+.today-delivery--failed { color: #ad2018; background: #fff0ee; }
+.today-delivery--pending, .today-delivery--unknown { color: #874700; background: #fff6e0; }
+.today-delivery--compact {
+  display: inline-block;
+  margin: 0;
+  padding: 3px 7px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.today-delivery button {
+  color: #1458ba;
+  cursor: pointer;
+  padding: 2px 0;
+  border: 0;
+  font: inherit;
+  font-weight: 600;
+  font-size: 12px;
+  background: transparent;
+}
+.today-delivery button:hover { text-decoration: underline; }
+.today-delivery__note { flex-basis: 100%; color: #4e5968; font-size: 12px; }

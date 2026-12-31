@@ -1,4 +1,6 @@
 import { useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
+import { fetchSolapiMessages } from '../api/solapiMessages.js';
+import TodayDelivery from './smsconsole/TodayDelivery.jsx';
 import { fetchNotificationOverview } from '../api/notificationOverview';
 import { SmsConsoleJumpContext } from './smsconsole/smsConsoleJump.js';
 import {
@@ -28,10 +30,9 @@ function formatDateTime(value) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? '기록 없음' : KST_DATE_TIME.format(date);
 }
-function recentSummary(recent, days, isConsoleAuto) {
+function recentSummary(recent, days) {
   if (recent?.state === 'unavailable') return '최근 처리 결과를 불러올 수 없음';
   const counts = recent?.counts || {};
-  if (isConsoleAuto) return `한국시간 최근 ${days}일 · 프로그램 처리 ${counts.total || 0}건`;
   if (!counts.total) return `한국시간 최근 ${days}일 기록 없음`;
   const parts = [
     `총 ${counts.total}건`,
@@ -72,7 +73,7 @@ function ExampleMessage({ exampleMessage }) {
   );
 }
 
-function OverviewItem({ item, days, expanded, onToggle, onJump = null, shortPhones = false }) {
+function OverviewItem({ item, days, dayLog, expanded, onToggle, onJump = null, shortPhones = false }) {
   const detailsId = `notification-overview-details-${item.id}`;
   const state = notificationStatusPresentation(item);
   // 직원 발송 관리에서는 번호를 끝 4자리만: 이시아 부장 (4237)
@@ -83,7 +84,7 @@ function OverviewItem({ item, days, expanded, onToggle, onJump = null, shortPhon
   const chBadge = notificationChannelBadge(item.configuration?.channel);
   const recentTotal = item.recent?.state === 'unavailable' ? null : Number(item.recent?.counts?.total || 0);
   const isConsoleAuto = item.console_template_id != null;
-  const hasRecentCount = item.id !== 'console_disabled_recent';
+  const hasRecentCount = !isConsoleAuto && item.id !== 'console_disabled_recent';
   const triggerText = item.trigger ? text(item.trigger) : '';
   return (
     <article
@@ -105,9 +106,10 @@ function OverviewItem({ item, days, expanded, onToggle, onJump = null, shortPhon
             <span className={`notification-overview-badge notification-overview-badge--${state.key}`}>
               {state.label}
             </span>
+            {isConsoleAuto && <TodayDelivery log={dayLog} autoId={item.console_template_id} compact />}
             {hasRecentCount && (
               <span className={`notification-overview-meta-chip${recentTotal === null ? '' : recentTotal > 0 ? ' is-active' : ' is-zero'}`}>
-                {recentTotal === null ? `${days}일 확인 불가` : `${days}일 ${recentTotal}건 ${isConsoleAuto ? '처리' : '기록'}`}
+                {recentTotal === null ? `${days}일 확인 불가` : `${days}일 ${recentTotal}건 기록`}
               </span>
             )}
           </div>
@@ -144,7 +146,7 @@ function OverviewItem({ item, days, expanded, onToggle, onJump = null, shortPhon
         <div className="notification-overview-details" id={detailsId}>
           <dl>
             <div><dt>언제 보내나</dt><dd>{text(item.trigger)}</dd></div>
-            {hasRecentCount && <div><dt>최근 결과</dt><dd>{recentSummary(item.recent, days, isConsoleAuto)}</dd></div>}
+            {hasRecentCount && <div><dt>최근 결과</dt><dd>{recentSummary(item.recent, days)}</dd></div>}
             <div><dt>발송 시간</dt><dd>{text(item.timing)}</dd></div>
             <div><dt>보내는 방법</dt><dd>{rawChannel}</dd></div>
             <div><dt>확인 시각</dt><dd>{formatDateTime(item.checked_at)}</dd></div>
@@ -206,7 +208,7 @@ function matchesOverviewQuery(item, normalizedQuery, shortPhones) {
   return haystack.includes(normalizedQuery) || (Boolean(qNoSpace) && haystack.replace(/\s+/g, '').includes(qNoSpace));
 }
 
-export default function NotificationOverview({ group: onlyGroup = null } = {}) {
+export default function NotificationOverview({ group: onlyGroup = null, active = true } = {}) {
   const onJump = useContext(SmsConsoleJumpContext);
   const copy = GROUP_COPY[onlyGroup] || null;
   const titleId = useId();
@@ -237,6 +239,29 @@ export default function NotificationOverview({ group: onlyGroup = null } = {}) {
   useEffect(() => {
     loadOverview(false);
   }, [loadOverview]);
+
+  const [dayLog, setDayLog] = useState();
+  useEffect(() => {
+    if (!active || onlyGroup === 'internal') return undefined;
+    let cancelled = false;
+    let loading = false;
+    const refresh = async () => {
+      if (document.hidden || loading) return;
+      loading = true;
+      const data = await fetchSolapiMessages({ view: 'groups', page_size: 20 }).catch(() => null);
+      if (!cancelled) setDayLog(data);
+      loading = false;
+    };
+    setDayLog(undefined);
+    refresh();
+    const timer = setInterval(refresh, 120000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [active, onlyGroup]);
 
   const days = Number(overview?.recent_period?.days) || 7;
   const allGroups = overview?.groups || [];
@@ -458,6 +483,7 @@ export default function NotificationOverview({ group: onlyGroup = null } = {}) {
                                 key={item.id}
                                 item={item}
                                 days={days}
+                                dayLog={dayLog}
                                 shortPhones={onlyGroup === 'internal'}
                                 onJump={onJump}
                                 expanded={expandedByGroup[group.id] === item.id}

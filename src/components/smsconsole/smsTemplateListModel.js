@@ -669,9 +669,8 @@ function buildCatalogConditionSummary(item, recipients) {
 
   const ch = channelCostOf(item);
   const extraCostNote = ch.costDetail.includes('(') ? ch.costDetail.slice(ch.costDetail.indexOf('(')) : '';
-  const countText = item.count === null ? '발송 확인 안 됨' : `최근 7일 ${item.count}건`;
   const howMain = ch.fullLabel;
-  const howSub = [item.sender, countText, extraCostNote].filter(Boolean).join(' · ');
+  const howSub = [item.sender, extraCostNote].filter(Boolean).join(' · ');
 
   const tags = [];
   if (item.scenario) tags.push(item.sender === '메이크' ? `메이크 시나리오: ${item.scenario}` : `자동화: ${item.scenario}`);

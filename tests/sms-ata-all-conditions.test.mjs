@@ -363,12 +363,19 @@ test('화면 모델 검증: 알림톡이면 고객명 밖 변수 거절·직원 
   assert.match(textFormStopText('catchup_from'), /출고일/); assert.match(textFormStopText('catchup_at'), /시각/);
 });
 
-test('알림톡 상세 연결 줄: 조건 이름·1회·시각·켜짐/꺼짐·일괄 발송 예약·최근 7일 건수', async () => {
-  const { ataLinkLine, myTextSection } = await import('../src/components/smsconsole/smsTextTemplateFormModel.js');
+test('알림톡 상세 조건: 1회·시각·대상·일괄 발송 예약을 표시한다', async () => {
+  const { myTextSection } = await import('../src/components/smsconsole/smsTextTemplateFormModel.js');
+  const { buildConditionSummary } = await import('../src/components/smsconsole/smsTemplateListModel.js');
   const [entry] = myTextSection([{ id: 5, name: '리뷰', body: 'b', auto_kind: 'ship_plus_days', auto_days: 2, auto_enabled: true, auto_ata_template: 'KA01', auto_send_time: '10:00', auto_catchup_from: '2026-05-26', auto_catchup_at: '2026-11-17T09:00', auto_catchup_done: false }]).items;
-  assert.equal(ataLinkLine(entry, { enabled: true, sent_7d: 4 }), '출고 완료 후 2일 뒤 · 오전 10:00 · 1회 · 켜짐 · 일괄 2026-11-17 09:00 · 출고일 2026-05-26 ~ 발송일 2일 전 · 프로그램 처리 7일 4건');
+  const summary = buildConditionSummary(entry, { isMine: true });
+  assert.equal(summary.whenMain, '출고 완료 2일 뒤');
+  assert.equal(summary.whenSub, '오전 10:00 발송');
+  assert.equal(summary.howMain, '번호당 1번만');
+  assert.equal(summary.catchup, '기존 출고건 일괄 발송 예약 · 2026-11-17 09:00 · 출고일 2026-05-26 ~ 발송일 2일 전');
   const [off] = myTextSection([{ id: 6, name: 'x', body: 'b', auto_kind: 'due_date', auto_offset: -2, auto_enabled: false, auto_ata_template: 'KA01' }]).items;
-  assert.match(ataLinkLine(off, { enabled: false }), /^납기일 2일 전 · .*1회 · 꺼짐 · 프로그램 처리 7일 확인 못 함$/);
+  const offSummary = buildConditionSummary(off, { isMine: true });
+  assert.equal(offSummary.whenMain, '납기일 2일 전');
+  assert.match(offSummary.howMain, /1회/);
 });
 
 // ---------- F. 하루에 다 보내기: 일괄 발송 전용 상한(기본 1000) · 크론 1회 묶음 · 안내 상한과 분리 ----------

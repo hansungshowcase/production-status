@@ -5,7 +5,7 @@ import test from 'node:test';
 import { _resetAutoSchemaForTest } from '../api/_lib/smsAutoSend.js';
 import { _resetTextTemplateSchemaForTest } from '../api/_lib/smsTextTemplates.js';
 import { _resetEventSchemaForTest, ataReady, catchupEnd, catchupPreview, eventToggleOn, runEventSend } from '../api/_lib/smsEventSend.js';
-import { ataLinkLine, autoStatusLine, catchupPausedText, linkedTextEntries } from '../src/components/smsconsole/smsTextTemplateFormModel.js';
+import { catchupPausedText, linkedTextEntries } from '../src/components/smsconsole/smsTextTemplateFormModel.js';
 
 process.env.POSTGRES_URL = 'postgres://user:fake-test-password@host.example/db';
 const NOW = Date.parse('2026-11-20T01:00:00Z'); // KST 11-20 10:00
@@ -172,6 +172,4 @@ test('일괄 발송이 멈추면 화면에 사유와 재개 방법이 나온다'
   const text = '일괄 발송이 멈췄습니다: 템플릿 오류. 확인 후 다시 저장하면 이어서 보냅니다.';
   assert.equal(catchupPausedText({ catchup_paused: true, catchup_error: '템플릿 오류' }), text);
   assert.equal(catchupPausedText({ catchup_paused: false }), '');
-  assert.ok(autoStatusLine({ enabled: true, catchup_paused: true, catchup_error: '템플릿 오류' }).endsWith(text));
-  assert.ok(ataLinkLine({ autoKind: 'ship_plus_days', autoDays: 3, autoEnabled: true }, { enabled: true, catchup_paused: true, catchup_error: '템플릿 오류' }).endsWith(text));
 });
